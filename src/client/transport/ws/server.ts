@@ -1,6 +1,6 @@
 import { IncomingMessage, createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { Server as WebSocketServer } from 'ws';
+import { WebSocketServer } from 'ws';
 import { Context } from '../../../app';
 import { ClientHandler } from '../../client-handler';
 import { SSLFinder } from '../../../services/ssl-finder';

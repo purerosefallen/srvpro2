@@ -45,11 +45,19 @@ function setup({ database = true, recordScores = true } = {}) {
     }),
   };
   const aragami = {
+    lock: jest.fn(async (_key: string, update: () => Promise<unknown>) =>
+      update(),
+    ),
     get: jest.fn(async (cls: any, key: string) =>
       states.get(`${cls.name}:${key}`),
     ),
-    set: jest.fn(async (cls: any, value: any, options: any) => {
+    set: jest.fn(async (first: any, second: any, third?: any) => {
+      const [cls, value, options] =
+        typeof first === 'function'
+          ? [first, second, third]
+          : [first.constructor, first, second];
       states.set(`${cls.name}:${options.key}`, { ...value });
+      return value;
     }),
   };
   const hostInfoProvider = { registerRoomMode: jest.fn() };
@@ -314,7 +322,10 @@ describe('random duel background score saves', () => {
       setup();
     const { room, players } = makeRoom();
     const writingState = deferred();
-    aragami.set.mockImplementationOnce(async () => writingState.promise);
+    aragami.set.mockImplementationOnce(async (value) => {
+      await writingState.promise;
+      return value;
+    });
     await provider.init();
     const next = jest.fn();
     const handled = middleware.get(OnRoomLeavePlayer)(
@@ -324,7 +335,6 @@ describe('random duel background score saves', () => {
     );
     await flushTasks();
     expect(aragami.set).toHaveBeenCalledWith(
-      expect.any(Function),
       expect.objectContaining({ count: 1, reasons: ['FLEE'] }),
       expect.any(Object),
     );

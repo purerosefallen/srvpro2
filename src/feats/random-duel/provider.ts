@@ -1,4 +1,4 @@
-import { CacheKey } from 'aragami';
+import { Atomic, CacheKey, Incr } from 'aragami';
 import {
   ChatColor,
   NetPlayerType,
@@ -69,9 +69,11 @@ class RandomDuelDisciplineCache {
   @CacheKey()
   clientKey!: string;
 
+  @Atomic({ scale: 0, onEmpty: 'skip' })
   count = 0;
   reasons: RandomDuelPunishReason[] = [];
   needTip = false;
+  @Atomic({ scale: 0, onEmpty: 'skip' })
   abuseCount = 0;
   expireAt = 0;
 }
@@ -367,6 +369,15 @@ export class RandomDuelProvider {
     if (!playerKey) {
       return { deprecated: false };
     }
+    return this.withDiscipline(playerKey, async () =>
+      this.resolveDisciplineJoinState(type, playerKey),
+    );
+  }
+
+  private async resolveDisciplineJoinState(
+    type: string,
+    playerKey: string,
+  ): Promise<RandomDuelJoinState> {
     const discipline = await this.getDiscipline(playerKey);
     const reasonsText = renderReasonText(discipline.reasons);
     const remainText = formatRemainText(discipline.expireAt);
@@ -385,7 +396,7 @@ export class RandomDuelProvider {
       type !== 'T'
     ) {
       discipline.needTip = false;
-      await this.setDiscipline(playerKey, discipline);
+      await this.setDiscipline(discipline);
       return {
         deprecated,
         errorMessage: `#{random_deprecated_part1}${reasonsText}#{random_deprecated_part2}${remainText}#{random_deprecated_part3}`,
@@ -394,7 +405,7 @@ export class RandomDuelProvider {
 
     if (discipline.needTip) {
       discipline.needTip = false;
-      await this.setDiscipline(playerKey, discipline);
+      await this.setDiscipline(discipline);
       return {
         deprecated,
         errorMessage: `#{random_warn_part1}${reasonsText}#{random_warn_part2}`,
@@ -403,7 +414,7 @@ export class RandomDuelProvider {
 
     if (discipline.count > RANDOM_DUEL_WARN_COUNT && !discipline.needTip) {
       discipline.needTip = true;
-      await this.setDiscipline(playerKey, discipline);
+      await this.setDiscipline(discipline);
     }
     return { deprecated };
   }
@@ -521,25 +532,35 @@ export class RandomDuelProvider {
       return;
     }
 
-    let abuseCount = await this.getAbuseCount(clientKey);
-    if (event.level >= 3) {
-      if (abuseCount > 0) {
-        await client.sendChat('#{banned_duel_tip}', ChatColor.RED);
-        await this.punishPlayer(client, 'ABUSE');
-        await this.punishPlayer(client, 'ABUSE', 3);
-        client.disconnect();
-        return;
-      }
-      abuseCount += 4;
-    } else if (event.level === 2) {
-      abuseCount += 3;
-    } else if (event.level === 1) {
-      abuseCount += 1;
-    } else {
+    const delta =
+      event.level >= 3 ? 4 : event.level === 2 ? 3 : event.level === 1 ? 1 : 0;
+    if (!delta) return;
+    const { severe, abuseCount } = await this.withDiscipline(
+      clientKey,
+      async () => {
+        const discipline = await this.getDiscipline(clientKey);
+        if (event.level >= 3 && discipline.abuseCount > 0) {
+          await this.applyPunishment(client, discipline, 'ABUSE', 4);
+          return { severe: true, abuseCount: discipline.abuseCount };
+        }
+        const next = discipline.abuseCount + delta;
+        // Preserve the old last-second TTL behavior and reset expired records.
+        discipline.abuseCount =
+          discipline.expireAt >= Date.now() + 1000 && discipline.abuseCount > 0
+            ? Incr(delta)
+            : next;
+        const saved =
+          next >= 5
+            ? await this.applyPunishment(client, discipline, 'ABUSE', 1)
+            : await this.setDiscipline(discipline);
+        return { severe: false, abuseCount: saved.abuseCount };
+      },
+    );
+    if (severe) {
+      await client.sendChat('#{banned_duel_tip}', ChatColor.RED);
+      client.disconnect();
       return;
     }
-
-    await this.setAbuseCount(clientKey, abuseCount);
 
     if (abuseCount >= 2) {
       await this.unwelcome(room, client);
@@ -549,7 +570,6 @@ export class RandomDuelProvider {
         [PlayerName(client), ' #{chat_banned}'],
         ChatColor.RED,
       );
-      await this.punishPlayer(client, 'ABUSE');
       client.disconnect();
     }
   }
@@ -638,34 +658,55 @@ export class RandomDuelProvider {
     if (!clientKey) {
       return;
     }
-    const discipline = await this.getDiscipline(clientKey);
-    discipline.count += Math.max(0, countAdd);
+    await this.withDiscipline(clientKey, async () => {
+      await this.applyPunishment(
+        client,
+        await this.getDiscipline(clientKey),
+        reason,
+        countAdd,
+      );
+    });
+  }
+
+  private withDiscipline<R>(clientKey: string, update: () => Promise<R>) {
+    return this.ctx.aragami.lock(
+      `RandomDuelDisciplineCache:${clientKey}`,
+      update,
+    );
+  }
+
+  private async applyPunishment(
+    client: Client,
+    discipline: RandomDuelDisciplineCache,
+    reason: RandomDuelPunishReason,
+    countAdd: number,
+  ) {
+    const delta = Math.max(0, countAdd);
+    discipline.count =
+      discipline.expireAt >= Date.now() + 1000 && discipline.count > 0
+        ? Incr(delta)
+        : discipline.count + delta;
     if (!discipline.reasons.includes(reason)) {
       discipline.reasons = [...discipline.reasons, reason].slice(-16);
     }
     discipline.needTip = true;
     discipline.expireAt = Date.now() + RANDOM_DUEL_TTL;
-    await this.setDiscipline(clientKey, discipline);
+    const saved = await this.setDiscipline(discipline);
     this.logger.info(
       {
         name: client.name,
-        clientKey,
+        clientKey: discipline.clientKey,
         reason,
         countAdd,
-        count: discipline.count,
+        count: saved.count,
       },
       'Recorded random duel punishment',
     );
+    return saved;
   }
 
   private async getDiscipline(clientKey: string) {
-    const empty = {
-      count: 0,
-      reasons: [] as RandomDuelPunishReason[],
-      needTip: false,
-      abuseCount: 0,
-      expireAt: 0,
-    };
+    const empty = Object.assign(new RandomDuelDisciplineCache(), { clientKey });
     if (!clientKey) {
       return empty;
     }
@@ -678,73 +719,46 @@ export class RandomDuelProvider {
     if (!data || expireAt <= now) {
       return empty;
     }
-    return {
-      count: Math.max(0, data?.count || 0),
-      reasons: [...(data?.reasons || [])].filter((reason) =>
-        ['AFK', 'ABUSE', 'FLEE', 'ZOMBIE'].includes(reason),
-      ) as RandomDuelPunishReason[],
-      needTip: !!data?.needTip,
-      abuseCount: Math.max(0, data?.abuseCount || 0),
-      expireAt,
-    };
+    data.clientKey = clientKey;
+    data.count = Math.max(0, data.count || 0);
+    data.reasons = (data.reasons || []).filter((reason) =>
+      ['AFK', 'ABUSE', 'FLEE', 'ZOMBIE'].includes(reason),
+    );
+    data.needTip = !!data.needTip;
+    data.abuseCount = Math.max(0, data.abuseCount || 0);
+    data.expireAt = expireAt;
+    return data;
   }
 
-  private async setDiscipline(
-    clientKey: string,
-    data: {
-      count: number;
-      reasons: RandomDuelPunishReason[];
-      needTip: boolean;
-      abuseCount: number;
-      expireAt: number;
-    },
-  ) {
-    if (!clientKey) {
-      return;
-    }
+  private async setDiscipline(data: RandomDuelDisciplineCache) {
     const now = Date.now();
-    const expireAt = Math.max(
+    data.expireAt = Math.max(
       now + 1000,
       data.expireAt || now + RANDOM_DUEL_TTL,
     );
-    const ttl = Math.max(1000, expireAt - now);
-    await this.ctx.aragami.set(
-      RandomDuelDisciplineCache,
-      {
-        clientKey,
-        count: Math.max(0, data.count || 0),
-        reasons: [...(data.reasons || [])].slice(-16),
-        needTip: !!data.needTip,
-        abuseCount: Math.max(0, data.abuseCount || 0),
-        expireAt,
-      },
-      {
-        key: clientKey,
-        ttl,
-      },
-    );
-  }
-
-  private async getAbuseCount(clientKey: string) {
-    const discipline = await this.getDiscipline(clientKey);
-    return discipline.abuseCount;
+    data.reasons = data.reasons.slice(-16);
+    return this.ctx.aragami.set(data, {
+      key: data.clientKey,
+      ttl: data.expireAt - now,
+    });
   }
 
   private async setAbuseCount(clientKey: string, abuseCount: number) {
     if (!clientKey) {
       return;
     }
-    const discipline = await this.getDiscipline(clientKey);
-    if (
-      discipline.count <= 0 &&
-      discipline.reasons.length <= 0 &&
-      !discipline.needTip &&
-      abuseCount <= 0
-    ) {
-      return;
-    }
-    discipline.abuseCount = Math.max(0, abuseCount);
-    await this.setDiscipline(clientKey, discipline);
+    await this.withDiscipline(clientKey, async () => {
+      const discipline = await this.getDiscipline(clientKey);
+      if (
+        !discipline.count &&
+        !discipline.reasons.length &&
+        !discipline.needTip &&
+        abuseCount <= 0
+      )
+        return;
+      discipline.abuseCount = Math.max(0, abuseCount);
+      await this.setDiscipline(discipline);
+    });
   }
 
   private async sendMatchScoreTips(room: Room, client: Client) {

@@ -1,4 +1,4 @@
-import { Awaitable, MayBeArray, ProtoMiddlewareDispatcher } from 'nfkit';
+import { Awaitable, makeArray, MayBeArray, ProtoMiddlewareDispatcher } from 'nfkit';
 import { AngelusClient, AngelusService } from '../angelus';
 import { Context } from '../app';
 
@@ -89,7 +89,6 @@ import { isUpdateMessage } from '../utility/is-update-message';
 import { getMessageIdentifier } from '../utility/get-message-identifier';
 import { canIncreaseTime } from '../utility/can-increase-time';
 import { TimerState } from './timer-state';
-import { makeArray } from 'aragami/dist/src/utility/utility';
 import { OnRoomCreate } from './room-event/on-room-create';
 import { OnRoomFinalize } from './room-event/on-room-finalize';
 import { OnRoomSidingStart } from './room-event/on-room-siding-start';

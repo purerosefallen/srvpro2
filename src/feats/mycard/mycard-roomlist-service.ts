@@ -1,5 +1,5 @@
 import { IncomingMessage } from 'node:http';
-import { Server as WebSocketServer, WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { Context } from '../../app';
 import {
   DuelStage,

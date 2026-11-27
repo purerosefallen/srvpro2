@@ -1,4 +1,4 @@
-import { CacheKey } from 'aragami';
+import { Atomic, CacheKey, Incr } from 'aragami';
 import { Context } from '../app';
 import { Client } from './client';
 import * as ipaddr from 'ipaddr.js';
@@ -11,6 +11,7 @@ class ConnectedIpCountCache {
   @CacheKey()
   ip!: string;
 
+  @Atomic({ scale: 0, onEmpty: 'skip' })
   count = 0;
 }
 
@@ -18,12 +19,15 @@ class BadIpCountCache {
   @CacheKey()
   ip!: string;
 
+  @Atomic({ scale: 0, onEmpty: 'skip' })
   count = 0;
 }
 
 export class IpResolver {
   private logger = this.ctx.createLogger('IpResolver');
   private trustedProxies: IpRange[] = [];
+  private countedIps = new WeakMap<Client, string>();
+  private clientUpdates = new WeakMap<Client, Promise<unknown>>();
 
   constructor(private ctx: Context) {
     const proxies = this.ctx.config.getStringArray('TRUSTED_PROXIES');
@@ -93,67 +97,38 @@ export class IpResolver {
    * @returns true if client should be rejected (bad IP or too many connections)
    */
   async setClientIp(client: Client, xffIp?: string): Promise<boolean> {
-    const prevIp = client.ip;
+    return this.withClientUpdate(client, async () => {
+      const newIp = this.getRealIp(client.physicalIp(), xffIp);
+      const prevIp = client.ip;
+      client.ip = newIp;
+      if (
+        prevIp === newIp ||
+        this.ctx.config.getBoolean('NO_CONNECT_COUNT_LIMIT')
+      )
+        return false;
 
-    // Priority: passed xffIp > client.xffIp() > client.physicalIp()
-    const xff = xffIp;
-    const newIp = this.getRealIp(client.physicalIp(), xff);
+      await this.releaseCountedIp(client);
+      const isLocal =
+        newIp.includes('127.0.0.1') ||
+        newIp.includes('::1') ||
+        this.isTrustedProxy(newIp);
+      client.isLocal = isLocal;
 
-    client.ip = newIp;
-
-    // If IP hasn't changed, no need to update counts
-    if (prevIp === newIp) {
-      return false;
-    }
-
-    const noConnectCountLimit = this.ctx.config.getBoolean(
-      'NO_CONNECT_COUNT_LIMIT',
-    );
-
-    if (noConnectCountLimit) {
-      return false;
-    }
-
-    // Decrement count for previous IP
-    if (prevIp) {
-      const prevCount = await this.getConnectedIpCount(prevIp);
-      if (prevCount > 0) {
-        await this.setConnectedIpCount(prevIp, prevCount - 1);
-      }
-    }
-
-    // Check if this is a local IP (127.0.0.1/::1) or in trusted proxies
-    const isLocal =
-      newIp.includes('127.0.0.1') ||
-      newIp.includes('::1') ||
-      this.isTrustedProxy(newIp);
-    client.isLocal = isLocal;
-
-    // Increment count for new IP
-    let connectCount = await this.getConnectedIpCount(newIp);
-
-    if (
-      !noConnectCountLimit &&
-      !isLocal &&
-      !client.isInternal &&
-      !this.isTrustedProxy(newIp)
-    ) {
-      connectCount++;
-    }
-    await this.setConnectedIpCount(newIp, connectCount);
-
-    // Check if IP should be rejected
-    const badCount = await this.getBadIpCount(newIp);
-    if (badCount > 5 || connectCount > 10) {
+      const tracked = !isLocal && !client.isInternal;
+      const connectCount = await this.changeConnectedIpCount(
+        newIp,
+        tracked ? 1 : 0,
+      );
+      if (tracked) this.countedIps.set(client, newIp);
+      const badCount = await this.getBadIpCount(newIp);
+      if (badCount <= 5 && connectCount <= 10) return false;
       this.logger.info(
         { ip: newIp, badCount, connectCount },
         'Rejecting bad IP',
       );
       client.disconnect();
       return true;
-    }
-
-    return false;
+    });
   }
 
   /**
@@ -161,12 +136,24 @@ export class IpResolver {
    * @param ip The IP address to mark as bad
    */
   async addBadIp(ip: string): Promise<void> {
-    const currentCount = await this.getBadIpCount(ip);
-    await this.setBadIpCount(ip, currentCount + 1);
-    this.logger.warn(
-      { ip, count: currentCount + 1 },
-      'Bad IP count incremented',
+    const count = await this.ctx.aragami.lock(
+      `BadIpCountCache:${ip}`,
+      async () => {
+        const row =
+          (await this.ctx.aragami.get(BadIpCountCache, ip)) ??
+          Object.assign(new BadIpCountCache(), { ip });
+        const count = (row.count || 0) + 1;
+        if (count <= 0) {
+          await this.ctx.aragami.del(BadIpCountCache, ip);
+          return count;
+        }
+        row.count = Incr(1);
+        return (
+          await this.ctx.aragami.set(row, { key: ip, ttl: IP_RESOLVER_TTL })
+        ).count;
+      },
     );
+    this.logger.warn({ ip, count }, 'Bad IP count incremented');
   }
 
   /**
@@ -201,51 +188,44 @@ export class IpResolver {
     this.logger.debug('Bad IP counts cleared');
   }
 
-  private async setConnectedIpCount(ip: string, count: number) {
-    if (count <= 0) {
-      await this.ctx.aragami.del(ConnectedIpCountCache, ip);
-      return;
-    }
-    await this.ctx.aragami.set(
-      ConnectedIpCountCache,
-      {
-        ip,
-        count,
-      },
-      {
-        key: ip,
-        ttl: IP_RESOLVER_TTL,
-      },
-    );
+  private changeConnectedIpCount(ip: string, delta: number) {
+    return this.ctx.aragami.lock(`ConnectedIpCountCache:${ip}`, async () => {
+      const current = await this.ctx.aragami.get(ConnectedIpCountCache, ip);
+      const count = Math.max(0, (current?.count || 0) + delta);
+      if (count === 0) {
+        if (current) await this.ctx.aragami.del(ConnectedIpCountCache, ip);
+        return count;
+      }
+      const row = current ?? Object.assign(new ConnectedIpCountCache(), { ip });
+      row.count = delta > 0 ? Incr(delta) : count;
+      return (
+        await this.ctx.aragami.set(row, { key: ip, ttl: IP_RESOLVER_TTL })
+      ).count;
+    });
   }
 
-  private async setBadIpCount(ip: string, count: number) {
-    if (count <= 0) {
-      await this.ctx.aragami.del(BadIpCountCache, ip);
-      return;
-    }
-    await this.ctx.aragami.set(
-      BadIpCountCache,
-      {
-        ip,
-        count,
-      },
-      {
-        key: ip,
-        ttl: IP_RESOLVER_TTL,
-      },
+  private async withClientUpdate<T>(client: Client, update: () => Promise<T>) {
+    const pending = (this.clientUpdates.get(client) ?? Promise.resolve()).then(
+      update,
+      update,
     );
+    this.clientUpdates.set(client, pending);
+    try {
+      return await pending;
+    } finally {
+      if (this.clientUpdates.get(client) === pending)
+        this.clientUpdates.delete(client);
+    }
   }
 
-  private async releaseClientIp(client: Client) {
-    const ip = client.ip;
-    if (!ip) {
-      return;
-    }
-    const currentCount = await this.getConnectedIpCount(ip);
-    if (currentCount <= 0) {
-      return;
-    }
-    await this.setConnectedIpCount(ip, currentCount - 1);
+  private async releaseCountedIp(client: Client) {
+    const ip = this.countedIps.get(client);
+    if (ip === undefined) return;
+    await this.changeConnectedIpCount(ip, -1);
+    this.countedIps.delete(client);
+  }
+
+  private releaseClientIp(client: Client) {
+    return this.withClientUpdate(client, () => this.releaseCountedIp(client));
   }
 }

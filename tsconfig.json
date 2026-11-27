@@ -3,6 +3,7 @@
 		"outDir": "dist",
 		"module": "commonjs",
 		"target": "es2021",
+		"strict": false,
 		"esModuleInterop": true,
 		"emitDecoratorMetadata": true,
 		"experimentalDecorators": true,

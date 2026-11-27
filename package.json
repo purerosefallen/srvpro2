@@ -22,8 +22,8 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
-    "build": "node scripts/clean-dist.js && tsc",
-    "build:test-workers": "tsc -p tsconfig.test-worker.json",
+    "build": "node scripts/clean-dist.js && node ./node_modules/@typescript/native/bin/tsc",
+    "build:test-workers": "node ./node_modules/@typescript/native/bin/tsc -p tsconfig.test-worker.json",
     "dev": "npm run build && npm start",
     "gen:config-example": "npm run build && node dist/src/scripts/gen-config-example.js",
     "lint": "eslint --fix .",
@@ -53,7 +53,7 @@
   },
   "dependencies": {
     "@koishijs/plugin-help": "^2.4.6",
-    "aragami": "^1.2.10",
+    "aragami": "1.5.1",
     "axios": "^1.13.5",
     "better-lock": "^3.2.0",
     "crypto-random-string": "3.3.1",
@@ -87,14 +87,15 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^25.2.3",
     "@types/ws": "^8.18.1",
-    "@typescript-eslint/eslint-plugin": "^8.55.0",
-    "@typescript-eslint/parser": "^8.55.0",
+    "@typescript-eslint/eslint-plugin": "8.74.0",
+    "@typescript-eslint/parser": "8.74.0",
+    "@typescript/native": "npm:typescript@7.0.2",
     "eslint": "^8.57.1",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.5",
     "jest": "^30.2.0",
     "prettier": "^3.8.1",
-    "ts-jest": "^29.4.6",
-    "typescript": "^5.9.3"
+    "ts-jest": "29.4.15",
+    "typescript": "6.0.3"
   }
 }
