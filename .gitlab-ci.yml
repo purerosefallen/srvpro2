@@ -15,7 +15,7 @@ before_script:
 build-x86:
   extends: .build-image
   tags:
-    - docker
+    - buildkit
   variables:
     TARGET_IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-x86
 
@@ -29,7 +29,7 @@ build-arm:
 .deploy:
   stage: deploy
   tags:
-    - docker
+    - buildkit
   script:
     - docker buildx imagetools create -t $TARGET_IMAGE $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-x86 $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-arm
 
