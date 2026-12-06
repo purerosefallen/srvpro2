@@ -1,46 +1,8 @@
-stages:
-  - build
-  - deploy
+include:
+  - project: mycard/docker-ci-template
+    ref: 7df292ab865cd990bfc76a1611c61d2234a2ad67
+    file: /ci/docker-image.yml
 variables:
-  GIT_DEPTH: "1"
-
-before_script:
-  - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
-
-.build-image:
-  stage: build
-  script:
-    - docker buildx build --push --no-cache --pull -t $TARGET_IMAGE .
-
-build-x86:
-  extends: .build-image
-  tags:
-    - buildkit
-  variables:
-    TARGET_IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-x86
-
-build-arm:
-  extends: .build-image
-  tags:
-    - docker-arm
-  variables:
-    TARGET_IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-arm
-
-.deploy:
-  stage: deploy
-  tags:
-    - buildkit
-  script:
-    - docker buildx imagetools create -t $TARGET_IMAGE $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-x86 $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-arm
-
-deploy_latest:
-  extends: .deploy
-  variables:
-    TARGET_IMAGE: $CI_REGISTRY_IMAGE:latest
-  only:
-    - master
-
-deploy_branch:
-  extends: .deploy
-  variables:
-    TARGET_IMAGE: $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG
+  GIT_DEPTH: '1'
+  DOCKER_CI_NO_CACHE: 'true'
+  DOCKER_CI_LATEST_BRANCH: master
