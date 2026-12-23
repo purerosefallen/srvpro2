@@ -40,6 +40,26 @@ export class RoomManager {
 
   private logger = this.ctx.createLogger('RoomManager');
 
+  async findOrCreateNativeRoom(name: string, creator: Client) {
+    const [base, password] = name.split('$', 2);
+    // Serialize competing native passwords, retaining the full name as the room key.
+    return this.roomCreateLock.acquire(`native:${base}`, async () => {
+      if (password) {
+        for (const key of this.rooms.keys()) {
+          const [otherBase, otherPassword] = key.split('$', 2);
+          if (otherBase === base && password !== otherPassword) {
+            return new RoomCreateError('#{invalid_password_room}');
+          }
+        }
+      }
+      const existing = this.findByName(name);
+      if (existing) return existing;
+      const room = await this.findOrCreateByName(name, creator);
+      if (!(room instanceof RoomCreateError)) room.native = true;
+      return room;
+    });
+  }
+
   async findOrCreateByName(
     name: string,
     creator: Client,

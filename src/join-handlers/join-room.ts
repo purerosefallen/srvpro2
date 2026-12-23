@@ -14,15 +14,10 @@ export class JoinRoom {
       }
       this.logger.debug({ name: client.name, pass: msg.pass }, 'Joining room');
       const roomManager = this.ctx.get(() => RoomManager);
-      const existing = roomManager.findByName(msg.pass);
-      if (existing) {
-        return existing.join(client);
-      }
-      const room = await roomManager.findOrCreateByName(msg.pass, client);
+      const room = await roomManager.findOrCreateNativeRoom(msg.pass, client);
       if (room instanceof RoomCreateError) {
         return client.die(room.message, ChatColor.RED);
       }
-      room.native = true;
       return room.join(client);
     });
   }
