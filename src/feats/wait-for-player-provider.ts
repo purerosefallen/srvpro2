@@ -418,7 +418,7 @@ export class WaitForPlayerProvider {
       new OnClientWaitTimeout(room, latestTarget, 'ready'),
       latestTarget,
     );
-    latestTarget.disconnect();
+    if (!room.finalizing) latestTarget.disconnect();
   }
 
   private async tickHangTimeout(

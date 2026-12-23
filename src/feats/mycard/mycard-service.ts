@@ -172,12 +172,14 @@ export class MycardService {
     });
 
     this.ctx.middleware(OnRoomLeavePlayer, async (event, client, next) => {
-      this.handleArenaPlayerLeave(event, client);
+      await this.handleArenaPlayerLeave(event, client);
       return next();
     });
 
     this.ctx.middleware(OnClientWaitTimeout, async (event, _client, next) => {
-      if (event.room.mycardArena) {
+      if (event.room.mycardArena && event.type === 'ready') {
+        await this.finishBeforeMatch(event.room, event.client);
+      } else if (event.room.mycardArena) {
         this.ensureArenaScoreState(event.room);
         const key = this.getClientKey(event.client);
         event.room.mycardArenaScores![key] = -9;
@@ -536,6 +538,7 @@ export class MycardService {
     room.mycard = true;
     room.mycardPrivate = true;
     room.mycardArena = this.arenaMode;
+    room.hidePlayerNames = true;
     room.noHost = true;
     room.welcome =
       room.mycardArena === 'athletic'
@@ -669,7 +672,16 @@ export class MycardService {
     if (
       !room.mycardArena ||
       event.reason !== RoomLeavePlayerReason.Disconnect ||
-      event.bySystem ||
+      event.bySystem
+    ) {
+      return;
+    }
+    return this.finishBeforeMatch(room, client);
+  }
+
+  private finishBeforeMatch(room: Room, client: Client) {
+    if (
+      room.finalizing ||
       room.duelStage !== DuelStage.Begin ||
       room.mycardArenaScoreHandled
     ) {
@@ -702,7 +714,7 @@ export class MycardService {
       }
     }
     room.mycardArenaScoreHandled = true;
-    room.finalize();
+    return room.finalize();
   }
 
   private async tickArenaFreeQuitGrace() {
@@ -936,6 +948,9 @@ export class MycardService {
 
     let lastError: unknown;
     for (let i = 0; i < 10; i += 1) {
+      if (i > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** (i - 1)));
+      }
       try {
         const response = await this.ctx.http.post(
           this.arenaPostScoreUrl,

@@ -252,7 +252,7 @@ export const defaultConfig = {
   ENABLE_ROOMLIST: '1',
   // Reconnect timeout after disconnect. Format: integer string in milliseconds (ms).
   RECONNECT_TIMEOUT: '180000',
-  // Hide player name mode in random duel rooms.
+  // Hide player name mode in random duel and arena rooms.
   // Format: integer string.
   // 0 = disabled, 1 = hide only at Begin stage, 2 = always hide.
   HIDE_PLAYER_NAME: '0',

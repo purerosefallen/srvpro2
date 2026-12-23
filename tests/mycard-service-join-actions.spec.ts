@@ -214,6 +214,7 @@ describe('MycardService join actions', () => {
 
     const room = ctx.rooms.get('M#match');
     expect(room.mycardArena).toBe('athletic');
+    expect(room.hidePlayerNames).toBe(true);
     expect(room.noHost).toBe(true);
     expect(room.welcome).toBe('#{athletic_arena_tip}');
     expect(room.join).toHaveBeenCalledWith(client);

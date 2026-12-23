@@ -1,5 +1,6 @@
 import YGOProDeck from 'ygopro-deck-encode';
 import { YGOProMsgMatchKill, YGOProMsgWin } from 'ygopro-msg-encode';
+import { HidePlayerNameProvider, OnClientWaitTimeout } from '../src/feats';
 import { MycardService } from '../src/feats/mycard';
 import { LegacyApiService, LegacyRoomIdService } from '../src/legacy-api';
 import {
@@ -7,6 +8,7 @@ import {
   DuelRecord,
   DuelStage,
   OnRoomFinalize,
+  OnRoomGameStart,
   OnRoomWin,
   Room,
   RoomLeavePlayerReason,
@@ -103,8 +105,8 @@ describe('srvpro match scores', () => {
     jest.useRealTimers();
   });
 
-  async function fixture() {
-    const ctx = makeCtx();
+  async function fixture(overrides: Record<string, string> = {}) {
+    const ctx = makeCtx(overrides);
     const room = new Room(ctx, 'arena', {}, { ...DefaultHostinfo, mode: 1 });
     room.mycardArena = 'athletic';
     room.duelStage = DuelStage.Dueling;
@@ -159,6 +161,122 @@ describe('srvpro match scores', () => {
     }
     return { ctx, room, record, wins, play, checkScore };
   }
+
+  test.each([
+    ['entertain', '0', false, -5, -5],
+    ['athletic', '0', false, -9, -5],
+    ['entertain', '1', false, -9, 0],
+    ['athletic', '1', false, -9, 0],
+    ['athletic', '1', true, -5, -5],
+    ['athletic', '0', true, -5, -5],
+  ] as const)(
+    'ready timeout in %s, punish=%s, free=%s',
+    async (mode, punish, free, a, b) => {
+      const { ctx, room } = await fixture({
+        MYCARD_ARENA_PUNISH_QUIT_BEFORE_MATCH: punish,
+      });
+      room.mycardArena = mode;
+      room.duelStage = DuelStage.Begin;
+      room.duelRecords = [];
+      const [alice, bob] = room.playingPlayers;
+      alice.mycardArenaQuitFree = free;
+      bob.deck = new YGOProDeck();
+      const event = new OnClientWaitTimeout(room, alice, 'ready');
+      await ctx.dispatch(event, alice);
+      await ctx.dispatch(event, alice);
+      expect(room.finalizing).toBe(true);
+      expect(alice.disconnect).toHaveBeenCalledTimes(1);
+      expect(bob.disconnect).toHaveBeenCalledTimes(1);
+      expect(ctx.posted).toHaveLength(1);
+      expect(Object.fromEntries(ctx.posted[0])).toMatchObject({
+        usernameA: 'Alice',
+        usernameB: 'Bob',
+        userscoreA: String(a),
+        userscoreB: String(b),
+        userdeckA: '',
+        userdeckB: '',
+        userdeckAHistory: '[]',
+        userdeckBHistory: '[]',
+        first: '[]',
+      });
+      expect(ctx.posted[0].has('wins')).toBe(false);
+    },
+  );
+
+  test('score post retries one immutable form and stops on success', async () => {
+    const { ctx, room } = await fixture();
+    ctx.http.post
+      .mockRejectedValueOnce(new Error('network'))
+      .mockRejectedValueOnce({ response: { status: 400 } });
+    await room.finalize();
+    const calls = ctx.http.post.mock.calls;
+    const [, form, options] = calls[0];
+    expect(options.validateStatus(399)).toBe(true);
+    expect(options.validateStatus(400)).toBe(false);
+    await jest.advanceTimersByTimeAsync(99);
+    expect(calls).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(200);
+    expect(calls).toHaveLength(3);
+    expect(calls.every(([, body]) => body === form)).toBe(true);
+    expect(form.get('nonce')).toBeTruthy();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(calls).toHaveLength(3);
+  });
+
+  test('ten failed posts take exactly nine exponential waits', async () => {
+    const { ctx, room } = await fixture();
+    const start = Date.now();
+    const times: number[] = [];
+    ctx.http.post.mockImplementation(async () => {
+      times.push(Date.now() - start);
+      throw new Error('offline');
+    });
+    await room.finalize();
+    expect(times).toEqual([0]);
+    await jest.advanceTimersByTimeAsync(100000);
+    expect(times).toEqual([
+      0, 100, 300, 700, 1500, 3100, 6300, 12700, 25500, 51100,
+    ]);
+  });
+
+  test.each([0, 1, 2])(
+    'arena names, observers and first start in mode %i',
+    async (mode) => {
+      const { ctx, room } = await fixture();
+      ctx.config.getInt = () => mode;
+      ctx.get = () => ({ findByName: () => room });
+      room.hidePlayerNames = true;
+      room.duelStage = DuelStage.Begin;
+      room.duelRecords = [];
+      const [alice, bob] = room.playingPlayers;
+      const observer: any = { pos: 7, roomName: room.name, send: jest.fn() };
+      room.watchers.add(observer);
+      for (const p of [alice, bob]) {
+        p.roomName = room.name;
+        p.prepareEnterPacket = jest.fn(() => ({
+          name: p.name,
+          pos: p.pos,
+        })) as any;
+      }
+      const mask = new HidePlayerNameProvider(ctx);
+      await mask.init();
+      expect(mask.getHidPlayerName(alice, alice)).toBe('Alice');
+      expect(mask.getHidPlayerName(alice, bob)).toBe(
+        mode ? 'Player 1' : 'Alice',
+      );
+      expect(mask.getHidPlayerName(bob, observer)).toBe(
+        mode ? 'Player 2' : 'Bob',
+      );
+      room.duelStage = DuelStage.Finger;
+      await ctx.dispatch(new OnRoomGameStart(room), alice);
+      expect(observer.send).toHaveBeenCalledTimes(mode === 1 ? 2 : 0);
+      expect(mask.getHidPlayerName(alice, bob)).toBe(
+        mode === 2 ? 'Player 1' : 'Alice',
+      );
+    },
+  );
 
   test.each([
     { swapped: false, priorLoss: false, a: 99, b: 0 },
