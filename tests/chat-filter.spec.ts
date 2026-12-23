@@ -5,6 +5,7 @@ import {
   Reconnect,
 } from '../src/feats';
 import { KoishiContextService } from '../src/koishi';
+import { OnRoomJoinPlayer } from '../src/room';
 import { randomRoomFixture } from './random-room-fixture';
 
 async function fixture(flags: string[]) {
@@ -121,5 +122,17 @@ test('level 3 with prior abuse still disconnects', async () => {
   await chat('mild');
   await chat('severe');
   expect(client.disconnect).toHaveBeenCalledTimes(1);
+  await ctx.aragami.destroy();
+});
+
+test('a new random room resets a partial count even without a previous penalty', async () => {
+  const { ctx, client, room, chat } = await fixture(['ENABLE_BADWORDS']);
+  await chat('severe');
+  expect(client.randomChatMuted).toBeFalsy();
+  client.roomName = room.name = 'next-room';
+  await ctx.dispatch(new OnRoomJoinPlayer(room), client);
+  await chat('mild');
+  expect(client.randomChatMuted).toBe(false);
+  expect(client.disconnect).not.toHaveBeenCalled();
   await ctx.aragami.destroy();
 });

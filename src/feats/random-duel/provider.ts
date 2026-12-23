@@ -811,6 +811,7 @@ export class RandomDuelProvider {
       const discipline = await this.getDiscipline(clientKey);
       if (
         !discipline.count &&
+        !discipline.abuseCount &&
         !discipline.reasons.length &&
         !discipline.needTip &&
         abuseCount <= 0
