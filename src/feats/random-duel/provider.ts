@@ -28,7 +28,7 @@ import { CanReconnectCheck } from '../reconnect';
 import { WaitForPlayerProvider } from '../wait-for-player-provider';
 import { ClientKeyProvider } from '../client-key-provider';
 import { HidePlayerNameProvider } from '../hide-player-name-provider';
-import { KoishiElement, PlayerName } from '../../utility';
+import { ClientRoomField, KoishiElement, PlayerName } from '../../utility';
 import { RandomDuelScore } from './score.entity';
 import {
   formatRemainText,
@@ -77,6 +77,14 @@ class RandomDuelDisciplineCache {
   abuseCount = 0;
   expireAt = 0;
 }
+
+declare module '../../client' {
+  interface Client {
+    randomChatMuted?: boolean;
+  }
+}
+
+ClientRoomField()(Client.prototype, 'randomChatMuted');
 
 declare module '../../room' {
   interface Room {
@@ -144,6 +152,7 @@ export class RandomDuelProvider {
 
     this.ctx.middleware(OnRoomJoinPlayer, async (event, client, next) => {
       if (event.room.randomType) {
+        client.randomChatMuted = false;
         await this.setAbuseCount(this.getClientKey(client), 0);
       }
       await this.updateOpponentRelation(event.room, client);
@@ -162,6 +171,22 @@ export class RandomDuelProvider {
       this.recordMatchResult(event.room);
       return next();
     });
+
+    // Stop muted chat before filtering and reporting. Slash commands belong to Koishi.
+    this.ctx.middleware(
+      YGOProCtosChat,
+      async (msg, client, next) => {
+        if (
+          !client.randomChatMuted ||
+          (msg.msg || '').trimStart().startsWith('/') ||
+          !this.roomManager.findByName(client.roomName)?.randomType
+        ) {
+          return next();
+        }
+        await client.sendChat('#{banned_chat_tip}', ChatColor.RED);
+      },
+      true,
+    );
 
     this.ctx.middleware(YGOProCtosChat, async (msg, client, next) => {
       if (!this.disableChat || !client.roomName) {
@@ -528,34 +553,40 @@ export class RandomDuelProvider {
     const room = event.room;
     const client = event.client;
     const clientKey = this.getClientKey(client);
-    if (!room?.randomType || client.isInternal || !clientKey) {
+    if (
+      !room?.randomType ||
+      client.isInternal ||
+      client.randomChatMuted ||
+      !clientKey
+    ) {
       return;
     }
 
     const delta =
       event.level >= 3 ? 4 : event.level === 2 ? 3 : event.level === 1 ? 1 : 0;
     if (!delta) return;
-    const { severe, abuseCount } = await this.withDiscipline(
-      clientKey,
-      async () => {
-        const discipline = await this.getDiscipline(clientKey);
-        if (event.level >= 3 && discipline.abuseCount > 0) {
-          await this.applyPunishment(client, discipline, 'ABUSE', 4);
-          return { severe: true, abuseCount: discipline.abuseCount };
-        }
-        const next = discipline.abuseCount + delta;
-        // Preserve the old last-second TTL behavior and reset expired records.
-        discipline.abuseCount =
-          discipline.expireAt >= Date.now() + 1000 && discipline.abuseCount > 0
-            ? Incr(delta)
-            : next;
-        const saved =
-          next >= 5
-            ? await this.applyPunishment(client, discipline, 'ABUSE', 1)
-            : await this.setDiscipline(discipline);
-        return { severe: false, abuseCount: saved.abuseCount };
-      },
-    );
+    const result = await this.withDiscipline(clientKey, async () => {
+      if (client.randomChatMuted) return;
+      const discipline = await this.getDiscipline(clientKey);
+      if (event.level >= 3 && discipline.abuseCount > 0) {
+        await this.applyPunishment(client, discipline, 'ABUSE', 4);
+        return { severe: true, abuseCount: discipline.abuseCount };
+      }
+      const next = discipline.abuseCount + delta;
+      // Preserve the old last-second TTL behavior and reset expired records.
+      discipline.abuseCount =
+        discipline.expireAt >= Date.now() + 1000 && discipline.abuseCount > 0
+          ? Incr(delta)
+          : next;
+      const saved =
+        next >= 5
+          ? await this.applyPunishment(client, discipline, 'ABUSE', 1)
+          : await this.setDiscipline(discipline);
+      if (saved.abuseCount >= 5) client.randomChatMuted = true;
+      return { severe: false, abuseCount: saved.abuseCount };
+    });
+    if (!result) return;
+    const { severe, abuseCount } = result;
     if (severe) {
       await client.sendChat('#{banned_duel_tip}', ChatColor.RED);
       client.disconnect();
@@ -570,7 +601,6 @@ export class RandomDuelProvider {
         [PlayerName(client), ' #{chat_banned}'],
         ChatColor.RED,
       );
-      client.disconnect();
     }
   }
 

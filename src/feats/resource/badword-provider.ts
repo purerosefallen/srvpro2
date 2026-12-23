@@ -72,6 +72,7 @@ export class BadwordProvider extends BaseResourceProvider<BadwordsData> {
         const room = client.roomName
           ? this.roomManager.findByName(client.roomName)
           : undefined;
+        if (room?.windbot) return next();
         const originalMessage = msg.msg;
         const filtered = await this.filterText(originalMessage, room, client);
 
@@ -204,7 +205,13 @@ export class BadwordProvider extends BaseResourceProvider<BadwordsData> {
 
   protected registerLookupMiddleware() {
     this.ctx.middleware(BadwordTextCheck, async (event, _client, next) => {
-      if (event.room && !event.room.checkChatBadword) {
+      if (
+        event.room &&
+        !event.room.checkChatBadword &&
+        !event.room.randomType &&
+        !event.room.mycardArena &&
+        !this.ctx.config.getBoolean('MYCARD_ENABLED')
+      ) {
         event.use({ level: -1 });
         return next();
       }

@@ -250,7 +250,10 @@ describe.each(backends)('atomic cache counts in %s mode', (backend) => {
     expect(await discipline()).toMatchObject({ count: 6, abuseCount: 4 });
     await sendViolation(1);
     expect(await discipline()).toMatchObject({ count: 7, abuseCount: 5 });
-    expect(client.disconnect).toHaveBeenCalledTimes(1);
+    expect(client.disconnect).not.toHaveBeenCalled();
+    expect(client.randomChatMuted).toBe(true);
+    await sendViolation(3);
+    expect(await discipline()).toMatchObject({ count: 7, abuseCount: 5 });
     expect(
       (await (a.provider as any).resolveJoinState('S', clientKey)).errorMessage,
     ).toContain('random_banned');
@@ -259,6 +262,7 @@ describe.each(backends)('atomic cache counts in %s mode', (backend) => {
     await a.middleware.get(OnRoomJoinPlayer)({ room }, client, next);
     expect(next).toHaveBeenCalledTimes(1);
     expect(await discipline()).toMatchObject({ count: 7, abuseCount: 0 });
+    expect(client.randomChatMuted).toBe(false);
   });
 
   it('starts expired discipline from zero even when the old body is still present', async () => {
