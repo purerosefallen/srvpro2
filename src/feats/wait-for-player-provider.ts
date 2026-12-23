@@ -17,6 +17,7 @@ import {
   OnRoomFinalize,
   OnRoomLeavePlayer,
   OnRoomSelectTp,
+  OnRoomSidingStart,
   Room,
   RoomManager,
 } from '../room';
@@ -226,10 +227,16 @@ export class WaitForPlayerProvider {
       }
       if (room.waitForPlayerPos === event.oldPos) {
         room.waitForPlayerPos = undefined;
+        room.waitForPlayerHangWarnElapsed = undefined;
       }
       room.waitingForPlayerOther = (room.waitingForPlayerOther || []).filter(
         (pos) => pos !== event.oldPos,
       );
+      return next();
+    });
+
+    this.ctx.middleware(OnRoomSidingStart, async ({ room }, _client, next) => {
+      room.waitForPlayerHangWarnElapsed = undefined;
       return next();
     });
 
@@ -503,6 +510,7 @@ export class WaitForPlayerProvider {
       )
       .map((client) => client.pos);
     const uniquePoses = Array.from(new Set(playerPoses));
+    room.waitForPlayerHangWarnElapsed = undefined;
     room.waitForPlayerPos = uniquePoses[0];
     room.waitingForPlayerOther = uniquePoses.slice(1);
     this.logger.debug(
@@ -518,6 +526,7 @@ export class WaitForPlayerProvider {
   private resolveWaitForPlayer(room: Room, client: Client) {
     const waitingOthers = [...(room.waitingForPlayerOther || [])];
     if (client.pos === room.waitForPlayerPos) {
+      room.waitForPlayerHangWarnElapsed = undefined;
       room.waitForPlayerPos = waitingOthers.shift();
       room.waitingForPlayerOther = waitingOthers;
       return;
@@ -538,6 +547,7 @@ export class WaitForPlayerProvider {
   }
 
   private refreshLastActiveTime(room: Room, backoffMs = 0) {
+    room.waitForPlayerHangWarnElapsed = undefined;
     room.lastActiveTime = new Date(Date.now() - Math.max(0, backoffMs));
     this.logger.debug(
       {

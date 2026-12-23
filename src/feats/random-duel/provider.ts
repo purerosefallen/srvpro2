@@ -28,7 +28,12 @@ import { CanReconnectCheck } from '../reconnect';
 import { WaitForPlayerProvider } from '../wait-for-player-provider';
 import { ClientKeyProvider } from '../client-key-provider';
 import { HidePlayerNameProvider } from '../hide-player-name-provider';
-import { ClientRoomField, KoishiElement, PlayerName } from '../../utility';
+import {
+  ClientRoomField,
+  KoishiElement,
+  PlayerName,
+  YGOProCtosDisconnect,
+} from '../../utility';
 import { RandomDuelScore } from './score.entity';
 import {
   formatRemainText,
@@ -114,6 +119,7 @@ export class RandomDuelProvider {
   private clientKeyProvider = this.ctx.get(() => ClientKeyProvider);
   private defaultHostInfoProvider = this.ctx.get(() => DefaultHostInfoProvider);
   private hidePlayerName = this.ctx.get(() => HidePlayerNameProvider);
+  private readonly afkDepartures = new WeakSet<Client>();
   private scoreSaveTasks = new Map<string, Promise<void>>();
 
   enabled = this.ctx.config.getBoolean('ENABLE_RANDOM_DUEL');
@@ -140,10 +146,34 @@ export class RandomDuelProvider {
       return;
     }
 
+    // A match can finalize and clear the warning before OnRoomLeavePlayer.
+    this.ctx.middleware(
+      YGOProCtosDisconnect,
+      async (msg, client, next) => {
+        const room = this.roomManager.findByName(client.roomName);
+        if (
+          msg.bySystem ||
+          msg.byReconnectTimeout ||
+          !room ||
+          !this.hasAfkGrace(room, client)
+        ) {
+          return next();
+        }
+        this.afkDepartures.add(client);
+        try {
+          return await next();
+        } finally {
+          this.afkDepartures.delete(client);
+        }
+      },
+      true,
+    );
+
     this.ctx.middleware(CanReconnectCheck, async (msg, client, next) => {
       if (
         msg.room.randomType &&
-        this.getDisconnectedCount(msg.room, client) > 0
+        (this.afkDepartures.has(client) ||
+          this.getDisconnectedCount(msg.room, client) > 0)
       ) {
         return msg.no();
       }
@@ -212,6 +242,7 @@ export class RandomDuelProvider {
         room.turnCount >= RANDOM_DUEL_EARLY_SURRENDER_TURN ||
         (room.randomType === 'M' && this.recordMatchScoresEnabled) ||
         client.fleeFree ||
+        this.hasAfkGrace(room, client) ||
         this.getDisconnectedCount(room, client) > 0
       ) {
         return next();
@@ -513,6 +544,18 @@ export class RandomDuelProvider {
     room.welcome2 = '';
   }
 
+  private hasAfkGrace(room: Room, client: Client) {
+    return (
+      !!room.randomType &&
+      room.waitForPlayerHangWarnElapsed != null &&
+      room.waitForPlayerPos != null &&
+      room.waitForPlayerPos !== client.pos &&
+      room.players[client.pos] === client &&
+      room.duelStage !== DuelStage.Begin &&
+      room.duelStage !== DuelStage.Siding
+    );
+  }
+
   private async handlePlayerLeave(event: OnRoomLeavePlayer, client: Client) {
     const room = event.room;
     if (
@@ -523,6 +566,7 @@ export class RandomDuelProvider {
       event.oldPos >= NetPlayerType.OBSERVER ||
       room.duelStage === DuelStage.Begin ||
       client.fleeFree ||
+      this.afkDepartures.has(client) ||
       event.otherDisconnectedCount > 0
     ) {
       return;
