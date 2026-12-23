@@ -20,7 +20,7 @@ import { BlockReplay } from './block-replay';
 import { RoomDeathService } from './room-death-service';
 import { RoomAutoDeathService } from './room-auto-death-service';
 import { ChallongeService } from './challonge-service';
-import { TagSurrenderConfirmMiddleware } from './tag-surrender-confirm-middleware';
+import { SurrenderConfirmMiddleware } from './surrender-confirm-middleware';
 import { BigBrotherService, MycardModule } from './mycard';
 
 export const FeatsModule = createAppContext()
@@ -47,7 +47,7 @@ export const FeatsModule = createAppContext()
   .provide(Reconnect) // allow players to reconnect to ongoing duels without leaving the room
   .provide(WaitForPlayerProvider) // chat refresh
   .provide(SideTimeout) // side timeout in duel
-  .provide(TagSurrenderConfirmMiddleware) // teammate-confirm surrender in tag duel
+  .provide(SurrenderConfirmMiddleware) // command and teammate surrender confirmations
   .use(ResourceModule) // chat bad words
   .use(RandomDuelModule) // chat random duel block
   .use(WindbotModule)

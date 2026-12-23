@@ -1,10 +1,5 @@
 import { Atomic, CacheKey, Incr } from 'aragami';
-import {
-  ChatColor,
-  NetPlayerType,
-  YGOProCtosChat,
-  YGOProCtosSurrender,
-} from 'ygopro-msg-encode';
+import { ChatColor, NetPlayerType, YGOProCtosChat } from 'ygopro-msg-encode';
 import { Context } from '../../app';
 import { Client } from '../../client';
 import { MAX_ROOM_NAME_LENGTH } from '../../constants/room';
@@ -45,7 +40,7 @@ const RANDOM_DUEL_TTL = 24 * 60 * 60 * 1000;
 const RANDOM_DUEL_WARN_COUNT = 2;
 const RANDOM_DUEL_DEPRECATED_COUNT = 3;
 const RANDOM_DUEL_BANNED_COUNT = 6;
-const RANDOM_DUEL_EARLY_SURRENDER_TURN = 2;
+const RANDOM_DUEL_EARLY_SURRENDER_TURN = 3;
 
 const BUILTIN_RANDOM_TYPES = [
   'S',
@@ -227,27 +222,6 @@ export class RandomDuelProvider {
         return next();
       }
       await client.sendChat('#{chat_disabled}', ChatColor.BABYBLUE);
-      return;
-    });
-
-    this.ctx.middleware(YGOProCtosSurrender, async (_msg, client, next) => {
-      if (client.isInternal || !client.roomName) {
-        return next();
-      }
-      const room = this.roomManager.findByName(client.roomName);
-      if (!room?.randomType) {
-        return next();
-      }
-      if (
-        room.turnCount >= RANDOM_DUEL_EARLY_SURRENDER_TURN ||
-        (room.randomType === 'M' && this.recordMatchScoresEnabled) ||
-        client.fleeFree ||
-        this.hasAfkGrace(room, client) ||
-        this.getDisconnectedCount(room, client) > 0
-      ) {
-        return next();
-      }
-      await client.sendChat('#{surrender_denied}', ChatColor.BABYBLUE);
       return;
     });
 
@@ -542,6 +516,18 @@ export class RandomDuelProvider {
       return;
     }
     room.welcome2 = '';
+  }
+
+  canSurrender(room: Room, client: Client) {
+    return (
+      !room.randomType ||
+      client.isInternal ||
+      room.turnCount >= RANDOM_DUEL_EARLY_SURRENDER_TURN ||
+      (room.randomType === 'M' && this.recordMatchScoresEnabled) ||
+      client.fleeFree ||
+      this.hasAfkGrace(room, client) ||
+      this.getDisconnectedCount(room, client) > 0
+    );
   }
 
   private hasAfkGrace(room: Room, client: Client) {

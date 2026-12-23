@@ -1,7 +1,6 @@
 import { h } from 'koishi';
-import { YGOProCtosSurrender } from 'ygopro-msg-encode';
 import { Context } from '../app';
-import { RefreshFieldService } from '../feats';
+import { RefreshFieldService, SurrenderCommand } from '../feats';
 import { KoishiContextService } from './koishi-context-service';
 
 export class CommandsService {
@@ -36,10 +35,7 @@ export class CommandsService {
         if (!commandContext) {
           return;
         }
-        await this.ctx.dispatch(
-          new YGOProCtosSurrender(),
-          commandContext.client,
-        );
+        await this.ctx.dispatch(new SurrenderCommand(), commandContext.client);
       });
 
     koishi.command('roomname', '').action(({ session }) => {
