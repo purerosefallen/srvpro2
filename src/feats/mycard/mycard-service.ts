@@ -187,7 +187,10 @@ export class MycardService {
     });
 
     this.ctx.middleware(OnRoomFinalize, async (event, _client, next) => {
-      const snapshot = await this.createArenaScoreSnapshot(event.room);
+      const snapshot = await this.createArenaScoreSnapshot(
+        event.room,
+        event.scoreReset,
+      );
       if (snapshot) {
         this.postScoreSnapshotNonBlocking(snapshot);
       }
@@ -760,12 +763,17 @@ export class MycardService {
 
   private async createArenaScoreSnapshot(
     room: Room,
+    scoreReset = false,
   ): Promise<ArenaScoreSnapshot | undefined> {
     if (!room.mycardArena || !this.arenaPostScoreUrl) {
       return undefined;
     }
     this.ensureArenaScoreState(room);
-    if (!room.mycardArenaScoreHandled) {
+    if (scoreReset) {
+      for (const player of Object.values(room.mycardArenaPlayers!)) {
+        room.mycardArenaScores![player.key] = 0;
+      }
+    } else if (!room.mycardArenaScoreHandled) {
       this.updateArenaScoresFromRoomScore(room);
     }
 

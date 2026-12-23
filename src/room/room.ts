@@ -129,6 +129,7 @@ export type RoomFinalizor = (self: Room) => Awaitable<any>;
 
 type RoomWinOptions = {
   forceWinMatch?: number;
+  matchKill?: boolean;
   engineFailure?: boolean;
 };
 
@@ -228,12 +229,15 @@ export class Room {
   }
 
   finalizing = false;
-  async finalize(sendReplays = false) {
+  async finalize(sendReplays = false, { resetScore = false } = {}) {
     if (this.finalizing) {
       return;
     }
     this.finalizing = true;
     try {
+      if (resetScore) {
+        this.overrideScore = [0, 0];
+      }
       this.resetResponseState();
       this.logger.debug(
         {
@@ -242,7 +246,10 @@ export class Room {
         },
         'Finalizing room',
       );
-      await this.ctx.dispatch(new OnRoomFinalize(this), this.allPlayers[0]);
+      await this.ctx.dispatch(
+        new OnRoomFinalize(this, resetScore),
+        this.allPlayers[0],
+      );
       this.replaySendDeadline = Date.now() + REPLAY_SEND_WAIT_MS;
       await this.cleanPlayers(sendReplays);
       while (this.finalizors.length) {
@@ -635,12 +642,13 @@ export class Room {
 
   private async settleWin(
     winMsg: Partial<YGOProMsgWin>,
-    { forceWinMatch, engineFailure }: RoomWinOptions,
+    { forceWinMatch, matchKill, engineFailure }: RoomWinOptions,
   ) {
     this.resetResponseState();
     if (engineFailure)
       await this.sendChat('#{draw_due_to_error}', ChatColor.RED);
     await this.finishAngelus();
+    if (this.finalizing) return;
     const wasSwapped = this.isPosSwapped;
     const duelPos = this.getIngameDuelPosByDuelPos(winMsg.player!);
     const lastDuelRecord = this.lastDuelRecord;
@@ -658,11 +666,17 @@ export class Room {
       // no replay is being waited for, so it never delays another room's end.
       this.ctx.get(() => ReplayEncodeService)?.prefetch(lastDuelRecord, this);
     }
-    if (typeof forceWinMatch === 'number') {
+    // srvpro marks the winner with 99 and preserves the opponent's wins.
+    const isMatchKill =
+      matchKill && hasLastDuelRecord && (duelPos === 0 || duelPos === 1);
+    if (isMatchKill) {
+      this.setOverrideScore(duelPos, 99);
+    } else if (typeof forceWinMatch === 'number') {
       const loseDuelPos = (1 - duelPos) as 0 | 1;
       this.setOverrideScore(loseDuelPos, -Math.abs(forceWinMatch));
     }
     const winMatch =
+      isMatchKill ||
       forceWinMatch != null ||
       this.score[duelPos] >= this.winMatchCount ||
       this.duelRecords.length >= this.hostinfoMaxDuelCount;
@@ -1621,6 +1635,7 @@ export class Room {
   }
 
   resetDuelState() {
+    this.matchKilled = false;
     this.turnCount = 0;
     this.turnIngamePos = 0;
     this.phase = undefined;
@@ -2123,9 +2138,7 @@ export class Room {
           continue;
         }
         if (handled instanceof YGOProMsgWin) {
-          return this.win(handled, {
-            forceWinMatch: this.matchKilled ? 1 : undefined,
-          });
+          return this.win(handled, { matchKill: this.matchKilled });
         }
         await this.routeGameMsg(handled);
       }

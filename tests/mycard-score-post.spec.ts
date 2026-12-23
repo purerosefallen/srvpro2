@@ -1,6 +1,17 @@
 import YGOProDeck from 'ygopro-deck-encode';
+import { YGOProMsgMatchKill, YGOProMsgWin } from 'ygopro-msg-encode';
 import { MycardService } from '../src/feats/mycard';
-import { DuelStage, RoomLeavePlayerReason } from '../src/room';
+import { LegacyApiService, LegacyRoomIdService } from '../src/legacy-api';
+import {
+  DefaultHostinfo,
+  DuelRecord,
+  DuelStage,
+  OnRoomFinalize,
+  OnRoomWin,
+  Room,
+  RoomLeavePlayerReason,
+  RoomManager,
+} from '../src/room';
 import { ReplayEncodeService } from '../src/replay';
 
 function makeCtx(overrides: Record<string, string> = {}) {
@@ -58,14 +69,13 @@ function makeCtx(overrides: Record<string, string> = {}) {
 }
 
 function makeDuelRecord(winPosition?: number) {
-  return {
-    winPosition,
-    isSwapped: false,
-    players: [{ name: 'Alice' }, { name: 'Bob' }],
-    toYrp: () => ({
-      toYrp: () => Buffer.from([]),
-    }),
-  };
+  const record = new DuelRecord(
+    [],
+    ['Alice', 'Bob'].map((name) => ({ name, deck: new YGOProDeck() })),
+    false,
+  );
+  record.winPosition = winPosition;
+  return record;
 }
 
 function makeArenaRoom(duelRecords: any[] = []) {
@@ -84,6 +94,200 @@ function makeArenaRoom(duelRecords: any[] = []) {
     hostinfo: {},
   };
 }
+
+describe('srvpro match scores', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  async function fixture() {
+    const ctx = makeCtx();
+    const room = new Room(ctx, 'arena', {}, { ...DefaultHostinfo, mode: 1 });
+    room.mycardArena = 'athletic';
+    room.duelStage = DuelStage.Dueling;
+    room.players = makeArenaRoom().playingPlayers.map((player) => ({
+      ...player,
+      send: jest.fn(),
+      sendChat: jest.fn(),
+      disconnect: jest.fn(),
+    })) as any;
+    const record = makeDuelRecord();
+    room.duelRecords.push(record);
+    ctx.replayEncodeService.prefetch = jest.fn();
+    ctx.replayEncodeService.encodePacket = jest.fn(async () => ({}));
+    const handlers = new Map();
+    ctx.middleware.mockImplementation((type, handler) =>
+      handlers.set(type, handler),
+    );
+    const wins: OnRoomWin[] = [];
+    const scores: number[][] = [];
+    ctx.dispatch = async (event, client) => {
+      if (event instanceof OnRoomWin) wins.push(event);
+      if (event instanceof OnRoomFinalize) scores.push(room.score);
+      await handlers.get(event.constructor)?.(event, client, async () => event);
+      return event;
+    };
+    await new MycardService(ctx).init();
+
+    async function play(player: number, matchKill = false) {
+      const messages = matchKill ? [new YGOProMsgMatchKill()] : [];
+      room.attachAngelus({
+        active: true,
+        finish: async () => ({}),
+        async *advance() {
+          for (const message of [
+            ...messages,
+            new YGOProMsgWin().fromPartial({ player, type: 0 }),
+          ]) {
+            yield { message, raw: Buffer.alloc(0) };
+          }
+        },
+      } as any);
+      await (room as any).advance();
+    }
+
+    function checkScore(a: number, b: number) {
+      expect(scores).toEqual([[a, b]]);
+      expect(ctx.posted).toHaveLength(1);
+      const form = ctx.posted[0];
+      expect(form.get('userscoreA')).toBe(String(a));
+      expect(form.get('userscoreB')).toBe(String(b));
+      return form;
+    }
+    return { ctx, room, record, wins, play, checkScore };
+  }
+
+  test.each([
+    { swapped: false, priorLoss: false, a: 99, b: 0 },
+    { swapped: false, priorLoss: true, a: 99, b: 1 },
+    { swapped: true, priorLoss: false, a: 0, b: 99 },
+  ])(
+    'MATCH_KILL posts $a:$b and ends once',
+    async ({ swapped, priorLoss, a, b }) => {
+      const { room, record, play, wins, checkScore } = await fixture();
+      room.isPosSwapped = record.isSwapped = swapped;
+      if (priorLoss) room.duelRecords.unshift(makeDuelRecord(1));
+      await play(0, true);
+      await room.win({ player: 1, type: 0 });
+      expect(wins).toHaveLength(1);
+      expect(wins[0].winMatch).toBe(true);
+      expect(record.winPosition).toBe(swapped ? 1 : 0);
+      const form = checkScore(a, b);
+      expect(JSON.parse(form.get('wins'))).toEqual(
+        priorLoss ? ['Bob', 'Alice'] : [swapped ? 'Bob' : 'Alice'],
+      );
+    },
+  );
+
+  test('a draw cannot claim a match kill or carry it into the next duel', async () => {
+    const { room, play } = await fixture();
+    await play(2, true);
+    expect(room.duelStage).toBe(DuelStage.Siding);
+    room.resetDuelState();
+    room.duelStage = DuelStage.Dueling;
+    room.duelRecords.push(makeDuelRecord());
+    await play(0);
+    expect(room.score).toEqual([1, 0]);
+    expect(room.finalizing).toBe(false);
+  });
+
+  test('ordinary match wins keep their scores', async () => {
+    const { room, play, checkScore } = await fixture();
+    room.duelRecords.unshift(makeDuelRecord(0));
+    await play(0);
+    checkScore(2, 0);
+  });
+
+  test('a disconnect still posts the quit penalty', async () => {
+    const { room, checkScore } = await fixture();
+    await room.removePlayer(room.players[1]);
+    checkScore(1, -9);
+  });
+
+  test('a forced win in siding still posts the overtime penalty', async () => {
+    const { room, record, checkScore } = await fixture();
+    room.duelStage = DuelStage.Siding;
+    record.winPosition = 0;
+    await room.win({ player: 0, type: 0x11 }, { forceWinMatch: -1 });
+    checkScore(1, -1);
+  });
+
+  function adminApi(ctx: any, room: Room) {
+    const get = ctx.get;
+    ctx.get = (factory) => {
+      if (factory() === RoomManager)
+        return {
+          allRooms: () => [room],
+          findByName: (name) => (name === room.name ? room : undefined),
+        };
+      if (factory() === LegacyRoomIdService)
+        return {
+          findRoomNameByRoomId: (id) =>
+            id === '1234567' ? room.name : undefined,
+        };
+      return get(factory);
+    };
+    ctx.router = { get: jest.fn() };
+    ctx.legacyApiAuth = { auth: async () => true };
+    new LegacyApiService(ctx);
+    const [, message] = ctx.router.get.mock.calls.find(
+      ([path]) => path === '/api/message',
+    );
+    return (query: Record<string, string>) => message({ query });
+  }
+
+  test.each([
+    { kick: 'arena' },
+    { kick: '1234567' },
+    { kick: 'all' },
+    { reboot: '1' },
+  ])('admin %j clears scores, preserving completed games', async (query) => {
+    const { ctx, room, record, wins, checkScore } = await fixture();
+    record.winPosition = 0;
+    room.duelStage = DuelStage.Siding;
+    room.mycardArenaScoreHandled = true;
+    room.mycardArenaScores = { Alice$vp: 1, Bob$vp: -9 };
+    const request = adminApi(ctx, room);
+    await request(query);
+    await request(query);
+    expect(wins).toHaveLength(0);
+    const form = checkScore(0, 0);
+    expect(JSON.parse(form.get('wins'))).toEqual(['Alice']);
+    expect(JSON.parse(form.get('replays'))).toHaveLength(1);
+  });
+
+  test('kicking an active duel clears both scores without inventing a win', async () => {
+    const { ctx, room, checkScore } = await fixture();
+    room.duelRecords.unshift(makeDuelRecord(0), makeDuelRecord(1));
+    await adminApi(ctx, room)({ kick: 'all' });
+    const form = checkScore(0, 0);
+    expect(JSON.parse(form.get('wins'))).toEqual(['Alice', 'Bob']);
+  });
+
+  test('an in-flight settlement cannot overwrite an admin reset', async () => {
+    const { room, record, wins, checkScore } = await fixture();
+    const pendingWin = room.win({ player: 0, type: 0 }, { matchKill: true });
+    await room.finalize(true, { resetScore: true });
+    await pendingWin;
+    expect(record.winPosition).toBeUndefined();
+    expect(wins).toHaveLength(0);
+    expect(room.score).toEqual([0, 0]);
+    checkScore(0, 0);
+  });
+
+  test('a pre-match kick preserves a previously handled penalty', async () => {
+    const { ctx, room } = await fixture();
+    room.duelStage = DuelStage.Begin;
+    room.duelRecords = [];
+    room.mycardArenaScoreHandled = true;
+    room.mycardArenaScores = { Alice$vp: 0, Bob$vp: -9 };
+    await adminApi(ctx, room)({ kick: 'arena' });
+    expect(ctx.posted[0].get('userscoreB')).toBe('-9');
+  });
+});
 
 describe('MycardService score post', () => {
   test('uses YGOProDeck.toYdkString for score deck fields', async () => {

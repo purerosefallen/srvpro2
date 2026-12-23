@@ -251,7 +251,11 @@ export class LegacyApiService {
     if (!foundRooms.length) {
       return false;
     }
-    await Promise.all(foundRooms.map((room) => room.finalize(true)));
+    await Promise.all(
+      foundRooms.map((room) =>
+        room.finalize(true, { resetScore: room.duelStage !== DuelStage.Begin }),
+      ),
+    );
     return true;
   }
 
