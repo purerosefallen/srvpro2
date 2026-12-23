@@ -1,13 +1,12 @@
 import Koa from 'koa';
 import Router from '@koa/router';
-import * as ipaddr from 'ipaddr.js';
 import { IncomingMessage, Server as HttpServer, createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { SSLFinder } from './ssl-finder';
 import { AppContext } from 'nfkit';
 import { ConfigService } from './config';
 import { Logger } from './logger';
-import { IpRange, isIpInRanges } from '../utility';
+import { IpRange, isIpInRanges, parseTrustedProxy } from '../utility';
 
 export class KoaService {
   koa = new Koa();
@@ -139,7 +138,7 @@ export class KoaService {
     const proxies = this.config.getStringArray('TRUSTED_PROXIES');
     for (const trusted of proxies) {
       try {
-        this.trustedProxies.push(ipaddr.parseCIDR(trusted));
+        this.trustedProxies.push(parseTrustedProxy(trusted));
       } catch (e: any) {
         this.logger.warn(
           { trusted, err: e.message },

@@ -1,9 +1,8 @@
 import { Atomic, CacheKey, Incr } from 'aragami';
 import { Context } from '../app';
 import { Client } from './client';
-import * as ipaddr from 'ipaddr.js';
 import { YGOProCtosDisconnect } from '../utility/ygopro-ctos-disconnect';
-import { IpRange, isIpInRanges } from '../utility';
+import { IpRange, isIpInRanges, parseTrustedProxy } from '../utility';
 
 const IP_RESOLVER_TTL = 24 * 60 * 60 * 1000;
 
@@ -34,7 +33,7 @@ export class IpResolver {
 
     for (const trusted of proxies) {
       try {
-        this.trustedProxies.push(ipaddr.parseCIDR(trusted));
+        this.trustedProxies.push(parseTrustedProxy(trusted));
       } catch (e: any) {
         this.logger.warn(
           { trusted, err: e.message },

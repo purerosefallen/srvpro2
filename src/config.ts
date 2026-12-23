@@ -46,7 +46,7 @@ export const defaultConfig = {
   SSL_CERT: '',
   // SSL private key file name. Format: file name string.
   SSL_KEY: '',
-  // Trusted proxies for real IP parsing. Format: comma-separated CIDR list.
+  // Trusted proxies for real IP parsing. Format: comma-separated IP addresses or CIDRs.
   TRUSTED_PROXIES: '127.0.0.0/8,::1/128',
   // Disable per-IP connection count limit.
   // Boolean parse rule (default false): ''/'0'/'false'/'null' => false, otherwise true.
