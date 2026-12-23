@@ -50,7 +50,7 @@ export class LegacyBanService {
 
   async banUser(name: string) {
     const targetName = (name || '').trim();
-    if (!targetName) {
+    if (!targetName || !this.ctx.database) {
       return false;
     }
 
