@@ -225,6 +225,24 @@ menu:
     返回: {}
 ```
 
+## 云录像格式与验收
+
+新录像的 `duel_record.schemaVersion` 为 2。将 `responses` 从 Base64 解码后，按顺序读取以下条目。多字节整数使用小端序。
+
+| 偏移 | 字段 | 类型 | 含义 |
+| --- | --- | --- | --- |
+| 0 | length | uint8 | 回答字节数，1–255 |
+| 1 | pos | uint8 | 回答者的房间绝对座位号，0–3 |
+| 2 | timeConfirmMs | uint32 | 首次有效确认耗时，未确认或无限时为 0xFFFFFFFF |
+| 6 | responseMs | uint32 | 实际回答耗时，无限时也记录 |
+| 10 | response | length 个字节 | 原始回答 |
+
+两项用时均从向操作玩家写出选择消息时开始，单位为毫秒。重连沿用首次发送时间和首次有效确认。收到 Retry 时，从写出 Retry 重新计时，将之前各次失败的回答用时累加到本次确认和回答用时中。最终尝试未确认时，确认字段仍为 0xFFFFFFFF。游戏倒计时及补偿规则独立执行。
+
+v0 和 v1 分别使用 1 字节和 2 字节的回答长度，缺少的元数据为 `undefined`。v2 的未确认值解码为 `null`。YRP 和内核只使用原始回答。
+
+对有完整胜负记录且已开启云录像和菜单的服务器，可运行 `node e2e/record-replay.cjs HOST PORT ID [ID ...]`。它检查详情、四种观看视角、结束消息和下载的 YRP，输出消息摘要及回答数。设置 `REPLAY_DIR` 可将下载文件写入指定的私有临时目录。
+
 ## Docker Compose 使用建议
 
 - 生产环境不要把密码和 token 直接写死在 `docker-compose.yml`，建议用 `.env` 或 secret 注入

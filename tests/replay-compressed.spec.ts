@@ -27,9 +27,9 @@ const makeReplay = () => {
     ],
     false,
   );
-  record.responses = Array.from({ length: 2_000 }, () =>
-    Buffer.alloc(32, 0xab),
-  );
+  record.responses = Array.from({ length: 2_000 }, () => ({
+    response: Buffer.alloc(32, 0xab),
+  }));
   return record.toYrp({ hostinfo: DefaultHostinfo, isTag: false });
 };
 

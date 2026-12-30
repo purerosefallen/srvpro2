@@ -59,6 +59,7 @@ import {
 } from 'ygopro-msg-encode';
 import { DefaultHostInfoProvider } from './default-hostinfo-provder';
 import { Client } from '../client';
+import { ResponseTiming } from './response-timing';
 import { RoomMethod } from '../utility/decorators';
 import { YGOProCtosDisconnect } from '../utility/ygopro-ctos-disconnect';
 import { DuelStage } from './duel-stage';
@@ -1386,6 +1387,7 @@ export class Room {
   phase: number | undefined = undefined;
   timerState = new TimerState();
   lastResponseRequestMsg?: YGOProMsgResponseBase;
+  responseTiming?: ResponseTiming;
   isRetrying = false;
   private get hasTimeLimit() {
     return this.hostinfo.time_limit > 0;
@@ -1397,6 +1399,7 @@ export class Room {
       : 0;
     this.timerState.reset(initialTime);
     this.lastResponseRequestMsg = undefined;
+    this.responseTiming = undefined;
     this.isRetrying = false;
   }
 
@@ -1413,6 +1416,7 @@ export class Room {
       this.timerState.leftMs[options.timedOutPlayer] = 0;
     }
     this.responsePos = undefined;
+    this.responseTiming = undefined;
     this.acceptResponse = false;
   }
 
@@ -1626,6 +1630,7 @@ export class Room {
     this.phase = undefined;
     this.responsePos = undefined;
     this.lastResponseRequestMsg = undefined;
+    this.responseTiming = undefined;
     this.acceptResponse = false;
     this.isRetrying = false;
   }
@@ -1771,7 +1776,11 @@ export class Room {
     this.setLastResponseRequestMsg(message);
   }
 
-  setLastResponseRequestMsg(message: YGOProMsgResponseBase) {
+  setLastResponseRequestMsg(
+    message: YGOProMsgResponseBase,
+    timing = new ResponseTiming(message),
+  ) {
+    this.responseTiming = timing;
     this.lastResponseRequestMsg = message;
     this.isRetrying = false;
     this.responsePos = this.getIngameDuelPosByDuelPos(message.responsePlayer());
@@ -1929,8 +1938,15 @@ export class Room {
     }
 
     const sendTargets = message.getSendTargets();
-    const sendGameMsg = (c: Client, msg: YGOProMsgBase) =>
-      c.send(new YGOProStocGameMsg().fromPartial({ msg }));
+    const attempt =
+      message instanceof YGOProMsgResponseBase
+        ? new ResponseTiming(message)
+        : undefined;
+    const sendGameMsg = (
+      c: Client,
+      msg: YGOProMsgBase,
+      timing?: ResponseTiming,
+    ) => c.send(new YGOProStocGameMsg().fromPartial({ msg }), false, timing);
     const sendToClients = options.sendToClient
       ? new Set(makeArray(options.sendToClient))
       : undefined;
@@ -1960,6 +1976,9 @@ export class Room {
               return sendGameMsg(
                 c,
                 c === operatingPlayer ? playerView : playerView.teammateView(),
+                attempt?.choice.responsePlayer() === duelPos
+                  ? attempt
+                  : undefined,
               );
             }),
           );
@@ -1971,16 +1990,13 @@ export class Room {
     }
 
     if (message instanceof YGOProMsgResponseBase) {
-      this.setLastResponseRequestMsg(message);
+      this.setLastResponseRequestMsg(message, attempt);
       this.lastDuelRecord.choiceClocks.set(message, this.timerState.snapshot());
       await this.sendWaitingToNonOperator(message.responsePlayer());
       await this.setResponseTimer(this.responsePos!);
       return;
     }
     if (message instanceof YGOProMsgRetry && this.responsePos != null) {
-      if (this.lastDuelRecord.responses.length > 0) {
-        this.lastDuelRecord.responses.pop();
-      }
       this.acceptResponse = true;
       this.isRetrying = true;
       await this.sendWaitingToNonOperator(
@@ -2058,11 +2074,17 @@ export class Room {
         const op = this.getIngameOperatingPlayer(
           this.getIngameDuelPosByDuelPos(this.responsePos),
         );
-        await op.send(
-          new YGOProStocGameMsg().fromPartial({
-            msg: message,
-          }),
-        );
+        // The popped response already includes every previous failed attempt.
+        const failed = this.lastDuelRecord.responses.pop();
+        const packet = new YGOProStocGameMsg().fromPartial({ msg: message });
+        if (this.responseTiming) {
+          this.lastResponseRequestMsg = this.responseTiming.choice;
+          this.responseTiming = new ResponseTiming(
+            this.lastResponseRequestMsg,
+            failed?.responseMs,
+          );
+        }
+        await op.send(packet, false, this.responseTiming);
       }
       return next();
     })
@@ -2137,7 +2159,7 @@ export class Room {
   @RoomMethod({
     allowInDuelStages: DuelStage.Dueling,
   })
-  private async onTimeConfirm(client: Client, _msg: YGOProCtosTimeConfirm) {
+  private async onTimeConfirm(client: Client, msg: YGOProCtosTimeConfirm) {
     if (
       !this.hasTimeLimit ||
       this.responsePos == null ||
@@ -2153,6 +2175,7 @@ export class Room {
       return;
     }
 
+    this.responseTiming?.confirm(client.receivedAtMs(msg));
     const elapsedMs = this.timerState.elapsedMs();
     const player = this.timerState.runningPos;
     if (
@@ -2198,7 +2221,13 @@ export class Room {
         ? rawResponse.subarray(0, MAX_RESPONSE_LENGTH)
         : rawResponse;
     this.acceptResponse = false;
-    this.lastDuelRecord.responses.push(response);
+    this.lastDuelRecord.responses.push(
+      this.responseTiming!.finish(
+        client.pos,
+        response,
+        client.receivedAtMs(msg),
+      ),
+    );
     if (this.hasTimeLimit) {
       this.clearResponseTimer(true);
       const msgType = this.isRetrying

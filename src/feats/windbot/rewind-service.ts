@@ -38,7 +38,10 @@ declare module '../../room' {
 export class RewindService {
   private koishiContextService = this.ctx.get(() => KoishiContextService);
   private windBotProvider = this.ctx.get(() => WindBotProvider);
-  private rewinds = new Map<string, { response?: Uint8Array; pos?: number }>();
+  private rewinds = new Map<
+    string,
+    { response?: YGOProCtosResponse; pos?: number }
+  >();
   private rewindResponseWaiters = new Map<
     string,
     {
@@ -71,7 +74,7 @@ export class RewindService {
             // A bot can answer the live prompt while its opponent requests Undo.
             // Retain one input for the original duel in case verification fails.
             if (rewind && !rewind.response && room.responsePlayer === client) {
-              rewind.response = Uint8Array.from(message.response);
+              rewind.response = message;
               rewind.pos = client.pos;
             }
             return;
@@ -244,7 +247,12 @@ export class RewindService {
           await client.send(message);
           await received;
         } else {
-          await client.send(message);
+          const timing =
+            message.msg instanceof YGOProMsgResponseBase &&
+            client === room.responsePlayer
+              ? room.responseTiming
+              : undefined;
+          await client.send(message, false, timing);
         }
       }
       if (client !== room.responsePlayer) {
@@ -305,7 +313,7 @@ export class RewindService {
       room
         .lastDuelRecord!.messages.slice(0, rewindMessageIndex + 1)
         .filter((msg) => msg instanceof YGOProMsgResponseBase).length - 1;
-    const rewind: { response?: Uint8Array; pos?: number } = {};
+    const rewind: { response?: YGOProCtosResponse; pos?: number } = {};
     this.rewinds.set(room.identifier, rewind);
     room.rebuildingAngelus = true;
     const timer = room.timerState;
@@ -370,12 +378,7 @@ export class RewindService {
           room.rebuildingAngelus = false;
           const player = room.responsePlayer;
           if (rewind.response && player && player.pos === rewind.pos) {
-            await this.ctx.dispatch(
-              new YGOProCtosResponse().fromPartial({
-                response: rewind.response,
-              }),
-              player,
-            );
+            await this.ctx.dispatch(rewind.response, player);
           }
         }
       }

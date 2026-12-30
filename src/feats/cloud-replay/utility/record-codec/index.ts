@@ -1,3 +1,4 @@
+import type { DuelResponse } from '../../../../room';
 import { YGOProMsgBase } from 'ygopro-msg-encode';
 import {
   CURRENT_REPLAY_RECORD_SCHEMA_VERSION,
@@ -8,6 +9,7 @@ export * from './registry';
 export * from './types';
 export * from './v0';
 export * from './v1';
+export * from './v2';
 
 export function encodeMessagesBase64(
   messages: YGOProMsgBase[],
@@ -26,7 +28,7 @@ export function decodeMessagesBase64(
 }
 
 export function encodeResponsesBase64(
-  responses: Buffer[],
+  responses: DuelResponse[],
   schemaVersion = CURRENT_REPLAY_RECORD_SCHEMA_VERSION,
 ) {
   return getReplayRecordCodecDriver(schemaVersion).encodeResponses(responses);

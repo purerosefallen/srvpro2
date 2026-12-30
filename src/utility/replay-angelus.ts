@@ -54,6 +54,6 @@ export async function replayAngelus(
       return { pointer, choice, phase, turnCount, turnPlayer };
     const input = record.responses[response++];
     if (!input) throw new Error('Missing Undo response');
-    await duel.setResponse(input);
+    await duel.setResponse(input.response);
   }
 }

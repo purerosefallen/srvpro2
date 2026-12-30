@@ -51,6 +51,8 @@ export const replayRecordCodecDriverV1: ReplayRecordCodecDriver = {
   schemaVersion: 1,
   encodeMessages: encodeMessagesV0,
   decodeMessages: decodeMessagesV0,
-  encodeResponses: encodeResponsesV1,
-  decodeResponses: decodeResponsesV1,
+  encodeResponses: (entries) =>
+    encodeResponsesV1(entries.map((entry) => entry.response)),
+  decodeResponses: (raw) =>
+    decodeResponsesV1(raw).map((response) => ({ response })),
 };

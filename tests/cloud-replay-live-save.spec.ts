@@ -196,7 +196,12 @@ describe('cloud replay live save snapshots', () => {
     const { ctx } = makeCtx();
     const service = new CloudReplayService(ctx);
     const { duelRecord, room } = makeSnapshotRoom();
-    const response = Buffer.alloc(260, 0xab);
+    const response = {
+      response: Buffer.alloc(255, 0xab),
+      pos: 1,
+      timeConfirmMs: 80,
+      responseMs: 500,
+    };
     duelRecord.responses = [response];
 
     const snapshot = (service as any).createDuelRecordSnapshot(room, {

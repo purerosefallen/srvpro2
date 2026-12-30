@@ -185,7 +185,7 @@ async function imageProbe() {
       const records = await client.query(
         `SELECT id, name, "roomIdentifier", "duelCount", "winReason", "startTime", "endTime", "hostInfo", "schemaVersion",
           octet_length(decode(messages, 'base64')) AS "messageBytes",
-          octet_length(decode(responses, 'base64')) AS "responseBytes",
+          responses, octet_length(decode(responses, 'base64')) AS "responseBytes",
           octet_length(decode(seed, 'base64')) AS "seedBytes",
           encode(decode(seed, 'base64'), 'hex') AS "seedHex"
          FROM duel_record WHERE name = $1 AND "deleteTime" IS NULL ORDER BY id`,
@@ -197,6 +197,17 @@ async function imageProbe() {
          WHERE r.name = $1 AND r."deleteTime" IS NULL AND p."deleteTime" IS NULL ORDER BY p.pos`,
         [room],
       );
+      const { decodeResponsesV2 } = require('./dist/src/feats/cloud-replay/utility/record-codec');
+      for (const record of records.rows) {
+        assert.equal(record.schemaVersion, 2);
+        const entries = decodeResponsesV2(record.responses);
+        delete record.responses;
+        record.responseCount = entries.length;
+        assert(entries.length > 0);
+        assert(entries.every((entry) => entry.pos === 0 || entry.pos === 1));
+        if (!record.hostInfo.time_limit)
+          assert(entries.every((entry) => entry.timeConfirmMs === null));
+      }
       console.log(
         JSON.stringify({ records: records.rows, players: players.rows }),
       );

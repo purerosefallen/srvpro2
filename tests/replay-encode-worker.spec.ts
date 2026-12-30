@@ -32,9 +32,12 @@ const makeRecord = (playerCount: 2 | 4, responseCount = 3) => {
     false,
   );
   record.endTime = new Date('2026-09-22T00:01:00Z');
-  record.responses = Array.from({ length: responseCount }, (_, index) =>
-    Buffer.alloc(64, index & 0xff),
-  );
+  record.responses = Array.from({ length: responseCount }, (_, index) => ({
+    response: Buffer.alloc(64, index & 0xff),
+    pos: index % playerCount,
+    timeConfirmMs: null,
+    responseMs: index,
+  }));
   return record;
 };
 

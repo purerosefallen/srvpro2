@@ -126,13 +126,10 @@ export class RefreshFieldService {
       }
 
       if (room.lastResponseRequestMsg) {
-        await client.send(
-          new YGOProStocGameMsg().fromPartial({
-            msg: room.lastResponseRequestMsg.playerView(
-              room.getIngameDuelPos(client),
-            ),
-          }),
-        );
+        const prompt = new YGOProStocGameMsg().fromPartial({
+          msg: room.lastResponseRequestMsg.playerView(room.getIngameDuelPos(client)),
+        });
+        await client.send(prompt, false, room.responseTiming);
         await room.setResponseTimer(room.getDuelPos(client));
       }
     } else {
