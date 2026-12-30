@@ -13,6 +13,7 @@ import type {
   WindbotData,
   WindbotJoinTokenData,
 } from './utility';
+import { windbotRunUrl } from './utility';
 import { ReverseWsClient } from './reverse-ws-client';
 import { RoomCheckDeck } from '../../room/room-event/room-check-deck';
 
@@ -197,26 +198,22 @@ export class WindBotProvider {
       };
     }
     Object.assign(room.windbot, bot);
-    const token = this.issueJoinToken(room.name, bot);
 
     let url: URL;
     try {
-      url = new URL(this.endpoint);
+      url = windbotRunUrl(this.endpoint, this.myIp, this.port);
     } catch (error) {
       this.logger.warn(
         { endpoint: this.endpoint, error: (error as Error).toString() },
-        'Invalid WINDBOT_ENDPOINT',
+        'Invalid WindBot endpoint or callback address',
       );
       await room.sendChat('#{add_windbot_failed}', ChatColor.RED);
       return false;
     }
 
+    const token = this.issueJoinToken(room.name, bot);
     url.searchParams.set('name', bot.name);
     url.searchParams.set('deck', bot.deck);
-    url.searchParams.set('host', this.myIp);
-    if (!this.hasHostScheme(this.myIp)) {
-      url.searchParams.set('port', this.port);
-    }
     if (bot.dialog) {
       url.searchParams.set('dialog', bot.dialog);
     }
@@ -239,7 +236,7 @@ export class WindBotProvider {
     }
 
     try {
-      await this.ctx.http.get(url.toString());
+      await this.ctx.http.get(url.toString(), { maxRedirects: 0 });
       return true;
     } catch (error) {
       this.logger.warn(
@@ -253,10 +250,6 @@ export class WindBotProvider {
       await room.sendChat('#{add_windbot_failed}', ChatColor.RED);
       return false;
     }
-  }
-
-  private hasHostScheme(host: string) {
-    return /^[a-z][a-z0-9+.-]*:\/\//i.test(host);
   }
 
   private isWebSocketEndpoint(url: URL) {

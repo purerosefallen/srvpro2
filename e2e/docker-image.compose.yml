@@ -67,7 +67,8 @@ services:
       ENABLE_BADWORDS: '0'
       ANGELUS_ENDPOINT: http://angelus:3001
       ENABLE_WINDBOT: '1'
-      WINDBOT_ENDPOINT: ws://windbot:2399
+      WINDBOT_ENDPOINT: ${TEST_WINDBOT_ENDPOINT:-ws://windbot:2399}
+      WINDBOT_MY_IP: srvpro2
       ENABLE_CHATGPT: '0'
       ENABLE_CLOUD_REPLAY: '1'
       ENABLE_RECOVER: '0'

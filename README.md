@@ -125,7 +125,7 @@ docker compose down
 2. 增加上例的 Angelus 服务。默认镜像已含资源；有自定义资源时，把旧服务上相应的 CDB、`lflist.conf`、Lua、expansions 和 WASM 只读挂到 Angelus。其默认根目录为 `/app/ygopro`。配置多套资源时，在 Angelus 上设置 `YGOPRO_PATH` 并保留原来的搜索顺序，同时迁移 `EXTRA_SCRIPT_PATH`、`YGOPRO_RESOURCE_REFRESH_MINUTES`、`OCGCORE_WASM_PATH` 及对应路径。玩家数据、证书和数据库连接仍配置在 srvpro2。
 3. 在 srvpro2 填写必需的 `ANGELUS_ENDPOINT`，例如 `http://angelus:3001`。容器间连接使用服务名。可填 HTTP(S) 或 WS(S) 基础地址，srvpro2 会保留路径前缀并派生三个资源 API 和 `/duel`。
 4. 私有 Compose 网络可保持匿名。如果 Angelus 设置了 `SERVER_TOKEN`，在 srvpro2 设置相同的 `ANGELUS_TOKEN`，HTTP 请求和 WS 握手都会携带 `x-server-token`。
-5. 人机建议使用支持 `GET /bots` 的 WindBot 镜像，保持 `WINDBOT_BOTLIST` 为空。打开列表或召唤时 srvpro2 都向 2399 取最新列表。若有自维护名单，单独挂载文件并指定 `WINDBOT_BOTLIST`。WindBot 服务启动时读取自己的 `bots.json`，替换其文件后重启 WindBot。
+5. 人机请使用支持 `/runbot` 和 `GET /bots` 的 WindBot 镜像。`WINDBOT_ENDPOINT` 填服务基础地址，保留代理前缀，无需填写 `/runbot`。WS/WSS 通过 `/runbot` 反向连接，HTTP/HTTPS 通过 `GET /runbot` 召唤并由 WindBot 回连 `WINDBOT_MY_IP`。保持 `WINDBOT_BOTLIST` 为空。打开列表或召唤时 srvpro2 都向 2399 取最新列表。若有自维护名单，单独挂载文件并指定 `WINDBOT_BOTLIST`。WindBot 服务启动时读取自己的 `bots.json`，替换其文件后重启 WindBot。
 6. 启动后用客户端建房、交牌，并用 `AI#Burn` 加入人机房验证开局。Angelus 的 `GET /readyz` 用于检查资源就绪。TLS 在本示例里关闭，启用时把证书挂到 srvpro2 的 SSL 目录。
 
 ## Docker 镜像验收
