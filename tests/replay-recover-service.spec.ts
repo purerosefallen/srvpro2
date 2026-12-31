@@ -255,7 +255,7 @@ describe('ReplayRecoverService create checks', () => {
         draw_count: 2,
       },
       schemaVersion: 1,
-      responses: getReplayRecordCodecDriver(1).encodeResponses([response]),
+      responses: getReplayRecordCodecDriver(1).encodeResponses([{ response }]),
     });
     const { ctx, middlewares, hostInfoProvider, cloudReplayService } =
       makeCtx(checkRecord);
@@ -296,33 +296,36 @@ describe('ReplayRecoverService create checks', () => {
     expect(next).toHaveBeenCalledTimes(1);
   });
 
-  test('loads legacy v0 recover responses when the room is created', async () => {
-    const response = Buffer.from([9, 8]);
-    const record = makeRecord({
-      responses: Buffer.concat([
-        Buffer.from([response.length]),
-        response,
-      ]).toString('base64'),
-    });
-    const { ctx, middlewares } = makeCtx(record);
-    await initRecoverService(ctx);
-    const room: any = {
-      name: 'RC42T1#room',
-      hostinfo: {
-        ...DefaultHostinfo,
-        recover: { id: 42, turnCount: 1 },
-      },
-      getDuelPos: (pos: number) => pos,
-    };
+  test.each([0, 2])(
+    'loads v%i recover bytes when the room is created',
+    async (schemaVersion) => {
+      const response = Buffer.from([9, 8]);
+      const record = makeRecord({
+        schemaVersion,
+        responses: getReplayRecordCodecDriver(schemaVersion).encodeResponses([
+          { response, pos: 0, timeConfirmMs: null, responseMs: 510 },
+        ]),
+      });
+      const { ctx, middlewares } = makeCtx(record);
+      await initRecoverService(ctx);
+      const room: any = {
+        name: 'RC42T1#room',
+        hostinfo: {
+          ...DefaultHostinfo,
+          recover: { id: 42, turnCount: 1 },
+        },
+        getDuelPos: (pos: number) => pos,
+      };
 
-    await middlewares.get(OnRoomCreate)![0](
-      new OnRoomCreate(room),
-      undefined,
-      jest.fn(),
-    );
+      await middlewares.get(OnRoomCreate)![0](
+        new OnRoomCreate(room),
+        undefined,
+        jest.fn(),
+      );
 
-    expect(room.recoverState.responses).toEqual([response]);
-  });
+      expect(room.recoverState.responses).toEqual([response]);
+    },
+  );
 
   test('leaves room as normal when record disappears before room create', async () => {
     const checkRecord = makeRecord();

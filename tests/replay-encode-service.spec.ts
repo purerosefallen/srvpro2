@@ -25,7 +25,7 @@ const makeRecord = (completed: boolean) => {
     ],
     false,
   );
-  record.responses = [Buffer.from([1, 2, 3])];
+  record.responses = [{ response: Buffer.from([1, 2, 3]) }];
   if (completed) {
     record.endTime = new Date('2026-09-22T00:01:00Z');
   }

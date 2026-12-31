@@ -2,6 +2,7 @@ import { AppContext, createAppContext } from 'nfkit';
 import { ContextState } from '../app';
 import { AngelusService } from '../angelus';
 import { DefaultHostInfoProvider } from './default-hostinfo-provder';
+import { ResponseTimingService } from './response-timing';
 import { RoomManager } from './room-manager';
 import { DefaultDeckChecker } from './default-deck-checker';
 import { DefaultDeckShuffler } from './default-deck-shuffler';
@@ -15,6 +16,7 @@ export const RoomModule = createAppContext<ContextState>()
   .provide(DefaultHostInfoProvider)
   .provide(AngelusService)
   .provide(RoomManager)
+  .provide(ResponseTimingService)
   .provide(DefaultDeckChecker)
   .provide(DefaultDeckShuffler)
   .provide(DefaultFirstgo)

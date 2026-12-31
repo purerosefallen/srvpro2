@@ -227,7 +227,7 @@ export class ReplayRecoverService {
         responses: decodeResponsesBase64(
           record.responses,
           record.schemaVersion,
-        ),
+        ).map(entry => entry.response),
         firstDuelPos: this.resolveRecordFirstDuelPos(event.room, record),
       };
       event.room.welcome = '#{recover_hint}';

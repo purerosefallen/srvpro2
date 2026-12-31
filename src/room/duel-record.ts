@@ -24,6 +24,24 @@ export type DuelRecordReplayContext = {
   isTag: boolean;
 };
 
+export type TimedResponse = {
+  response: Buffer;
+  pos: number;
+  timeConfirmMs: number | null;
+  responseMs: number;
+};
+
+// Legacy records only carry the original bytes. A missing confirmation in a
+// timed record is null, distinct from metadata absent in v0/v1.
+export type DuelResponse =
+  | TimedResponse
+  | {
+      response: Buffer;
+      pos?: undefined;
+      timeConfirmMs?: undefined;
+      responseMs?: undefined;
+    };
+
 export class DuelRecord {
   constructor(
     public seed: number[],
@@ -34,7 +52,7 @@ export class DuelRecord {
   endTime?: Date;
   winPosition?: number;
   winReason?: number;
-  responses: Buffer[] = [];
+  responses: DuelResponse[] = [];
   messages: YGOProMsgBase[] = [];
   readonly choiceClocks = new WeakMap<YGOProMsgResponseBase, DuelClock>();
   readonly messageBytes = new WeakMap<YGOProMsgBase, Uint8Array>();
@@ -120,7 +138,7 @@ export class DuelRecord {
       tagHostDeck: isTag ? this.toReplayDeck(players[1]?.deck) : null,
       tagClientDeck: isTag ? this.toReplayDeck(players[3]?.deck) : null,
       singleScript: null,
-      responses: this.responses.map((buf) => new Uint8Array(buf)),
+      responses: this.responses.map(({ response }) => new Uint8Array(response)),
     });
 
     return yrp;

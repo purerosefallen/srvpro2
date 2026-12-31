@@ -17,6 +17,7 @@ import {
 } from 'ygopro-msg-encode';
 import { YGOProProtoPipe } from '../utility/ygopro-proto-pipe';
 import { I18nService } from './i18n';
+import { OnClientSend } from './packet-time';
 import { Chnroute } from './chnroute';
 import YGOProDeck from 'ygopro-deck-encode';
 import PQueue from 'p-queue';
@@ -95,6 +96,7 @@ export class Client {
         return true;
       }),
       map((s) => s!),
+      tap((packet) => this.received.set(packet, performance.now())),
       takeUntil(this.disconnect$),
       share(),
     );
@@ -121,9 +123,15 @@ export class Client {
     return undefined;
   }
 
+  private readonly received = new WeakMap<YGOProCtosBase, number>();
+
+  receivedAtMs(packet: YGOProCtosBase) {
+    return this.received.get(packet) ?? performance.now();
+  }
+
   private sendQueue = new PQueue({ concurrency: 1 });
 
-  async send(data: YGOProStocBase, noDispatch = false) {
+  async send(data: YGOProStocBase, noDispatch = false, timing?: object) {
     if (!noDispatch) {
       const dispatched = await this.ctx.dispatch(data.copy(), this);
       if (!dispatched) {
@@ -150,8 +158,19 @@ export class Client {
         return;
       }
       try {
+        const payload = Buffer.from(data.toFullPayload());
+        const event = timing ? new OnClientSend(data, timing) : undefined;
+        const write = this._send(payload);
+        // Observers cannot cancel the write or delay the send queue.
+        if (event) {
+          void this.ctx
+            .dispatch(event, this)
+            .catch((error) =>
+              this.logger.warn({ error }, 'Client send notification failed'),
+            );
+        }
         await pTimeout(
-          this._send(Buffer.from(data.toFullPayload())),
+          write,
           SEND_TIMEOUT_MS,
           new Error(`Send message timed out after ${SEND_TIMEOUT_MS}ms`),
         );

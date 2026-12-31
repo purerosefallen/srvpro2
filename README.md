@@ -125,7 +125,7 @@ docker compose down
 2. 增加上例的 Angelus 服务。默认镜像已含资源；有自定义资源时，把旧服务上相应的 CDB、`lflist.conf`、Lua、expansions 和 WASM 只读挂到 Angelus。其默认根目录为 `/app/ygopro`。配置多套资源时，在 Angelus 上设置 `YGOPRO_PATH` 并保留原来的搜索顺序，同时迁移 `EXTRA_SCRIPT_PATH`、`YGOPRO_RESOURCE_REFRESH_MINUTES`、`OCGCORE_WASM_PATH` 及对应路径。玩家数据、证书和数据库连接仍配置在 srvpro2。
 3. 在 srvpro2 填写必需的 `ANGELUS_ENDPOINT`，例如 `http://angelus:3001`。容器间连接使用服务名。可填 HTTP(S) 或 WS(S) 基础地址，srvpro2 会保留路径前缀并派生三个资源 API 和 `/duel`。
 4. 私有 Compose 网络可保持匿名。如果 Angelus 设置了 `SERVER_TOKEN`，在 srvpro2 设置相同的 `ANGELUS_TOKEN`，HTTP 请求和 WS 握手都会携带 `x-server-token`。
-5. 人机建议使用支持 `GET /bots` 的 WindBot 镜像，保持 `WINDBOT_BOTLIST` 为空。打开列表或召唤时 srvpro2 都向 2399 取最新列表。若有自维护名单，单独挂载文件并指定 `WINDBOT_BOTLIST`。WindBot 服务启动时读取自己的 `bots.json`，替换其文件后重启 WindBot。
+5. 人机请使用支持 `/runbot` 和 `GET /bots` 的 WindBot 镜像。`WINDBOT_ENDPOINT` 填服务基础地址，保留代理前缀，无需填写 `/runbot`。WS/WSS 通过 `/runbot` 反向连接，HTTP/HTTPS 通过 `GET /runbot` 召唤并由 WindBot 回连 `WINDBOT_MY_IP`。保持 `WINDBOT_BOTLIST` 为空。打开列表或召唤时 srvpro2 都向 2399 取最新列表。若有自维护名单，单独挂载文件并指定 `WINDBOT_BOTLIST`。WindBot 服务启动时读取自己的 `bots.json`，替换其文件后重启 WindBot。
 6. 启动后用客户端建房、交牌，并用 `AI#Burn` 加入人机房验证开局。Angelus 的 `GET /readyz` 用于检查资源就绪。TLS 在本示例里关闭，启用时把证书挂到 srvpro2 的 SSL 目录。
 
 ## Docker 镜像验收
@@ -224,6 +224,24 @@ menu:
     观看随机对局录像: W
     返回: {}
 ```
+
+## 云录像格式与验收
+
+新录像的 `duel_record.schemaVersion` 为 2。将 `responses` 从 Base64 解码后，按顺序读取以下条目。多字节整数使用小端序。
+
+| 偏移 | 字段 | 类型 | 含义 |
+| --- | --- | --- | --- |
+| 0 | length | uint8 | 回答字节数，1–255 |
+| 1 | pos | uint8 | 回答者的房间绝对座位号，0–3 |
+| 2 | timeConfirmMs | uint32 | 首次有效确认耗时，未确认或无限时为 0xFFFFFFFF |
+| 6 | responseMs | uint32 | 实际回答耗时，无限时也记录 |
+| 10 | response | length 个字节 | 原始回答 |
+
+两项用时均从向操作玩家写出选择消息时开始，单位为毫秒。重连沿用首次发送时间和首次有效确认。收到 Retry 时，从写出 Retry 重新计时，将之前各次失败的回答用时累加到本次确认和回答用时中。最终尝试未确认时，确认字段仍为 0xFFFFFFFF。游戏倒计时及补偿规则独立执行。
+
+v0 和 v1 分别使用 1 字节和 2 字节的回答长度，缺少的元数据为 `undefined`。v2 的未确认值解码为 `null`。YRP 和内核只使用原始回答。
+
+对有完整胜负记录且已开启云录像和菜单的服务器，可运行 `node e2e/record-replay.cjs HOST PORT ID [ID ...]`。它检查详情、四种观看视角、结束消息和下载的 YRP，输出消息摘要及回答数。设置 `REPLAY_DIR` 可将下载文件写入指定的私有临时目录。
 
 ## Docker Compose 使用建议
 

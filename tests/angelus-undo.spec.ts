@@ -11,7 +11,10 @@ function fixture() {
   const record = new DuelRecord([1, 2, 3, 4, 5, 6, 7, 8], [], false);
   const choices = [choice(), choice(), choice()];
   record.messages.push(new P.YGOProMsgStart(), turn, phase, ...choices);
-  record.responses = [Buffer.from([1]), Buffer.from([0])];
+  record.responses = [
+    { response: Buffer.from([1]), pos: 0, timeConfirmMs: 20, responseMs: 300 },
+    { response: Buffer.from([0]) },
+  ];
   const batches = [[turn, phase, choices[0]], [choices[1]], [choices[2]]];
   const candidate = {
     active: true,
@@ -78,6 +81,8 @@ test.each([0, 1])(
     expect(state.turnCount).toBe(1);
     expect(state.phase).toBe(4);
     expect(candidate.setResponse).toHaveBeenCalledTimes(target);
+    if (target)
+      expect(candidate.setResponse).toHaveBeenCalledWith(Buffer.from([1]));
     expect(record.responses).toHaveLength(2);
   },
 );
@@ -89,7 +94,9 @@ test('successful undo swaps and truncates once, then can undo the preceding choi
   );
   expect(room.angelus).toBe(candidate);
   expect(record.messages.at(-1)).toBe(choices[1]);
-  expect(record.responses).toEqual([Buffer.from([1])]);
+  expect(record.responses).toEqual([
+    { response: Buffer.from([1]), pos: 0, timeConfirmMs: 20, responseMs: 300 },
+  ]);
   expect(room.lastResponseRequestMsg).toBe(choices[1]);
   expect(original.close).toHaveBeenCalledTimes(1);
   const second = fixture().candidate;
